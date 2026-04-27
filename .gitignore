@@ -1,0 +1,25 @@
+# dependencies
+node_modules/
+client/node_modules/
+server/node_modules/
+
+# env files (IMPORTANT)
+.env
+.env.*
+client/.env
+client/.env.*
+server/.env
+server/.env.*
+
+# uploads (your case)
+server/uploads/
+
+# build files
+client/build/
+
+# logs
+*.log
+logs/
+
+# misc
+.DS_Store
