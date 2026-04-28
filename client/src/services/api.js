@@ -99,6 +99,7 @@ export const inviteService = {
   createInvite: (data) => api.post('/invitations', data),
   getInvitations: () => api.get('/invitations'),
   getMembers: () => api.get('/members'),
+  getMembersWithShares: () => api.get('/members-with-shares'),
   revokeInvite: (inviteId) => api.delete(`/invitations/${inviteId}`),
   acceptInvite: (token, data) => api.post(`/invitations/accept/${token}`, data),
 };

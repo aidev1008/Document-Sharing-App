@@ -10,7 +10,7 @@ const createNotification = require('../utils/createNotification');
 // Create share link — scoped by orgId
 exports.createShare = async (req, res) => {
   try {
-    const { fileIds, sharedWithEmails, password, maxDownloads, expiresInHours, requiresAuth } = req.body;
+    const { fileIds, sharedWithEmails, password, maxDownloads, expiresInHours } = req.body;
 
     if (!fileIds || !Array.isArray(fileIds) || fileIds.length === 0) {
       return res.status(400).json({ message: '❌ Please provide at least one file ID' });
@@ -91,7 +91,10 @@ exports.createShare = async (req, res) => {
       expiresAt,
       ...(hashedPassword && { password: hashedPassword }),
       maxDownloads: maxDownloads && maxDownloads > 0 ? maxDownloads : 1,
-      requiresAuth: !!requiresAuth,
+      // Recipient-restricted shares MUST require auth — otherwise we cannot
+      // verify the visitor's email matches sharedWithEmails. Anonymous public
+      // shares are not supported in this product.
+      requiresAuth: true,
     });
 
     await share.populate('fileIds', 'name');

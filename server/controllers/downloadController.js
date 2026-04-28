@@ -51,10 +51,13 @@ exports.guestDownload = async (req, res) => {
     share.downloadCount += 1;
     share.accessLog.push({ ip: clientIp, fileId: file._id, documentName: file.name, timestamp: new Date() });
 
-    // Mark inactive when download limit is reached
+    // When the one-time guest-link counter is exhausted, mark `used` so the
+    // guest endpoint blocks further hits. We deliberately do NOT flip
+    // `isActive` here — that flag is reserved for admin revocation, and
+    // logged-in recipients (viewers) should keep their in-app grant
+    // independently of the guest-link counter.
     if (share.downloadCount >= maxDownloads) {
       share.used = true;
-      share.isActive = false;
     }
     await share.save();
 
@@ -133,16 +136,35 @@ exports.guestDownloadBulk = async (req, res) => {
 exports.downloadFile = async (req, res) => {
   try {
     const { fileId } = req.params;
+    const isViewer = req.user.role === ROLES.VIEWER;
 
-    // Always filter by orgId to prevent cross-org access
-    const document = await Document.findOne({ _id: fileId, orgId: req.orgId });
+    // Viewers look up the document without an orgId filter — the share grant
+    // (validated below) is what authorizes access, and the recipient's User
+    // may live in a different org than the document.
+    // Other roles remain strictly scoped to their own org.
+    const document = isViewer
+      ? await Document.findById(fileId)
+      : await Document.findOne({ _id: fileId, orgId: req.orgId });
     if (!document) {
       return res.status(404).json({ message: '❌ Document not found' });
     }
 
-    // Viewers cannot download via the authenticated endpoint
-    if (req.user.role === ROLES.VIEWER) {
-      return res.status(403).json({ message: 'Access denied: insufficient permissions' });
+    // Viewers may download only files explicitly shared with their email
+    // through an active, non-expired share. No orgId filter on the share
+    // lookup — the grant is established by the email match.
+    if (isViewer) {
+      const candidates = await Share.find({
+        fileIds: document._id,
+        expiresAt: { $gt: new Date() },
+        isActive: { $ne: false },
+      });
+      const userEmail = req.user.email.toLowerCase();
+      const granted = candidates.some((s) =>
+        s.sharedWithEmails.some((e) => e.toLowerCase() === userEmail)
+      );
+      if (!granted) {
+        return res.status(403).json({ message: 'Access denied: this file is not shared with you' });
+      }
     }
 
     // Editors can only download their own files
@@ -161,11 +183,13 @@ exports.downloadFile = async (req, res) => {
       return res.status(404).json({ message: '❌ File not found on server' });
     }
 
-    // Notify the file uploader (if someone else is downloading their file)
+    // Notify the file uploader (if someone else is downloading their file).
+    // Use the document's orgId so the notification lives in the file owner's
+    // org (the viewer may be a member of a different org).
     if (document.uploadedBy.toString() !== req.user._id.toString()) {
       createNotification({
         userId: document.uploadedBy,
-        orgId: req.orgId,
+        orgId: document.orgId,
         type: 'FILE_DOWNLOADED',
         message: `Your file "${document.name}" was downloaded by ${req.user.name}`,
       });

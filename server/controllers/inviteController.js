@@ -3,6 +3,8 @@ const bcrypt = require('bcryptjs');
 const Invitation = require('../models/Invitation');
 const User = require('../models/User');
 const Organization = require('../models/Organization');
+const Share = require('../models/Share');
+const Document = require('../models/Document');
 const ROLES = require('../constants/roles');
 const { sendShareEmail } = require('../config/mail');
 const createNotification = require('../utils/createNotification');
@@ -186,6 +188,99 @@ exports.getInvitations = async (req, res) => {
     });
   } catch (error) {
     res.status(500).json({ message: '❌ Failed to retrieve invitations', error: error.message });
+  }
+};
+
+// List org members enriched with the documents each one has been shared with.
+// Always exactly 3 queries: members, active shares in org, referenced documents.
+// Email match is case-insensitive (sharedWithEmails is stored as-supplied by
+// the share creator).
+exports.getMembersWithShares = async (req, res) => {
+  try {
+    // 1. Members of this org
+    const members = await User.find({ orgId: req.orgId })
+      .select('name email role createdAt')
+      .sort({ createdAt: 1 });
+
+    if (members.length === 0) {
+      return res.json({ message: '✅ No members yet', count: 0, data: [] });
+    }
+
+    // 2. Active, non-expired shares created in this org
+    const activeShares = await Share.find({
+      orgId: req.orgId,
+      expiresAt: { $gt: new Date() },
+      isActive: { $ne: false },
+    }).select('sharedWithEmails fileIds createdAt');
+
+    // 3. The set of distinct files referenced by any of those shares
+    const allFileIds = [
+      ...new Set(activeShares.flatMap((s) => s.fileIds.map((id) => id.toString()))),
+    ];
+    const documents = allFileIds.length > 0
+      ? await Document.find({ _id: { $in: allFileIds }, type: 'file' })
+          .select('name fileSize mimeType createdAt')
+      : [];
+    const docsById = new Map(documents.map((d) => [d._id.toString(), d]));
+
+    // Build email → Map<docId, { doc, sharedAt }>. Using a Map keyed by docId
+    // dedupes when the same file is shared with the same recipient via
+    // multiple shares; we keep the earliest sharedAt.
+    const emailToDocs = new Map();
+    for (const share of activeShares) {
+      for (const rawEmail of share.sharedWithEmails) {
+        const email = rawEmail.toLowerCase();
+        let bucket = emailToDocs.get(email);
+        if (!bucket) {
+          bucket = new Map();
+          emailToDocs.set(email, bucket);
+        }
+        for (const fid of share.fileIds) {
+          const key = fid.toString();
+          const doc = docsById.get(key);
+          if (!doc) continue;
+          const existing = bucket.get(key);
+          if (!existing || share.createdAt < existing.sharedAt) {
+            bucket.set(key, { doc, sharedAt: share.createdAt });
+          }
+        }
+      }
+    }
+
+    // 4. Attach the per-member document list
+    const enriched = members.map((m) => {
+      const bucket = emailToDocs.get(m.email.toLowerCase()) || new Map();
+      const sharedDocuments = [...bucket.values()]
+        .map(({ doc, sharedAt }) => ({
+          _id: doc._id,
+          name: doc.name,
+          size: doc.fileSize,
+          mimeType: doc.mimeType,
+          sharedAt,
+        }))
+        .sort((a, b) => new Date(b.sharedAt) - new Date(a.sharedAt));
+
+      return {
+        _id: m._id,
+        name: m.name,
+        email: m.email,
+        role: m.role,
+        joinedAt: m.createdAt,
+        sharedDocumentCount: sharedDocuments.length,
+        sharedDocuments,
+      };
+    });
+
+    res.json({
+      message: '✅ Members with shared documents retrieved',
+      count: enriched.length,
+      data: enriched,
+    });
+  } catch (error) {
+    res.status(500).json({
+      message: '❌ Failed to retrieve members with shares',
+      error: error.message,
+    });
   }
 };
 

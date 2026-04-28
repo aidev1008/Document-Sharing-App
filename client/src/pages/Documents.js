@@ -337,15 +337,13 @@ const Documents = () => {
                       <ChevronRight size={18} />
                     </button>
                   ) : (
-                    canWrite && (
-                      <button
-                        onClick={(e) => { e.stopPropagation(); handleViewDocument(doc._id, doc.name); }}
-                        style={s.actionBtn}
-                        title="Download"
-                      >
-                        <Download size={16} />
-                      </button>
-                    )
+                    <button
+                      onClick={(e) => { e.stopPropagation(); handleViewDocument(doc._id, doc.name); }}
+                      style={s.actionBtn}
+                      title="Download"
+                    >
+                      <Download size={16} />
+                    </button>
                   )}
                   {canWrite && (
                     <button

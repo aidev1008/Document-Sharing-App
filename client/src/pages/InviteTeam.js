@@ -3,7 +3,12 @@ import { inviteService } from '../services/api';
 import {
   Users, Mail, Send, Copy, X, ShieldAlert, UserPlus,
   CheckCircle2, AlertCircle, Clock, Loader2, UserCheck, Info,
+  FileText, FileBox,
 } from 'lucide-react';
+
+// Feature flag: invite UI is hidden in the simplified product.
+// Backend APIs are intact; flip this to true to restore the UI.
+const SHOW_INVITE_UI = false;
 
 const InviteTeam = () => {
   const [email, setEmail] = useState('');
@@ -20,7 +25,7 @@ const InviteTeam = () => {
 
   useEffect(() => {
     if (isAllowed) {
-      fetchInvitations();
+      if (SHOW_INVITE_UI) fetchInvitations();
       fetchMembers();
     }
   }, [isAllowed]);
@@ -34,7 +39,9 @@ const InviteTeam = () => {
 
   const fetchMembers = async () => {
     try {
-      const response = await inviteService.getMembers();
+      // Enriched endpoint: returns each member with the documents shared
+      // explicitly with their email (active, non-expired shares only).
+      const response = await inviteService.getMembersWithShares();
       setMembers(response.data.data || []);
     } catch (err) { console.log('Could not load members'); }
   };
@@ -118,8 +125,8 @@ const InviteTeam = () => {
         </div>
       )}
 
-      {/* Invite Form */}
-      {isOwner ? (
+      {/* Invite Form (hidden in simplified product) */}
+      {SHOW_INVITE_UI && (isOwner ? (
         <div style={s.card}>
           <div style={s.cardHeader}>
             <UserPlus size={18} color="var(--color-gray-600)" />
@@ -170,10 +177,10 @@ const InviteTeam = () => {
             Only the organization owner can invite new members.
           </p>
         </div>
-      )}
+      ))}
 
-      {/* Pending */}
-      {pendingInvites.length > 0 && (
+      {/* Pending invitations (hidden in simplified product) */}
+      {SHOW_INVITE_UI && pendingInvites.length > 0 && (
         <div style={s.sectionBlock}>
           <h3 style={s.sectionTitle}>
             <Clock size={16} color="var(--color-warning)" />
@@ -221,20 +228,53 @@ const InviteTeam = () => {
           <div style={s.list}>
             {members.map((member) => {
               const rc = roleColors[member.role] || roleColors.viewer;
+              const docs = member.sharedDocuments || [];
+              const isOwnerRow = member.role === 'owner';
               return (
-                <div key={member._id} style={s.listItem}>
-                  <div style={{ ...s.avatar, backgroundColor: 'var(--color-success)', color: 'white' }}>
-                    {(member.name || member.email).charAt(0).toUpperCase()}
-                  </div>
-                  <div style={{ flex: 1 }}>
-                    <p style={s.itemEmail}>{member.name || member.email}</p>
-                    <p style={s.itemEmailSub}>{member.email}</p>
-                    <div style={s.itemMeta}>
-                      <span style={{ ...s.roleBadge, backgroundColor: rc.bg, color: rc.color }}>{member.role}</span>
-                      <span>Joined {new Date(member.joinedAt).toLocaleDateString()}</span>
+                <div key={member._id} style={s.memberCard}>
+                  <div style={s.memberHeader}>
+                    <div style={{ ...s.avatar, backgroundColor: 'var(--color-success)', color: 'white' }}>
+                      {(member.name || member.email).charAt(0).toUpperCase()}
                     </div>
+                    <div style={{ flex: 1 }}>
+                      <p style={s.itemEmail}>{member.name || member.email}</p>
+                      <p style={s.itemEmailSub}>{member.email}</p>
+                      <div style={s.itemMeta}>
+                        <span style={{ ...s.roleBadge, backgroundColor: rc.bg, color: rc.color }}>{member.role}</span>
+                        <span>Joined {new Date(member.joinedAt).toLocaleDateString()}</span>
+                      </div>
+                    </div>
+                    <span style={s.joinedBadge}><CheckCircle2 size={14} /> Joined</span>
                   </div>
-                  <span style={s.joinedBadge}><CheckCircle2 size={14} /> Joined</span>
+
+                  {/* Per-member shared documents */}
+                  <div style={s.docsBlock}>
+                    <div style={s.docsHeader}>
+                      <FileBox size={14} color="var(--color-gray-500)" />
+                      <span style={s.docsHeaderText}>
+                        {isOwnerRow
+                          ? 'Workspace owner — has access to all documents'
+                          : `Shared documents (${docs.length})`}
+                      </span>
+                    </div>
+                    {!isOwnerRow && (
+                      docs.length === 0 ? (
+                        <p style={s.docsEmpty}>No documents shared with this user yet.</p>
+                      ) : (
+                        <ul style={s.docsList}>
+                          {docs.map((d) => (
+                            <li key={d._id} style={s.docItem}>
+                              <FileText size={14} color="var(--color-primary)" style={{ flexShrink: 0 }} />
+                              <span style={s.docName} title={d.name}>{d.name}</span>
+                              <span style={s.docMeta}>
+                                {new Date(d.sharedAt).toLocaleDateString()}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )
+                    )}
+                  </div>
                 </div>
               );
             })}
@@ -242,11 +282,15 @@ const InviteTeam = () => {
         </div>
       )}
 
-      {invitations.length === 0 && (
+      {members.length === 0 && (
         <div style={s.empty}>
           <Users size={48} color="var(--color-gray-300)" />
           <h3 style={s.emptyTitle}>No team members yet</h3>
-          <p style={s.emptyText}>Invite your first team member above.</p>
+          <p style={s.emptyText}>
+            {SHOW_INVITE_UI
+              ? 'Invite your first team member above.'
+              : 'Team members will appear here once they join.'}
+          </p>
         </div>
       )}
     </div>
@@ -321,6 +365,47 @@ const s = {
     padding: 'var(--space-4) var(--space-5)',
     borderBottom: '1px solid var(--color-gray-100)',
     transition: 'var(--transition-fast)',
+  },
+  memberCard: {
+    borderBottom: '1px solid var(--color-gray-100)',
+    padding: 'var(--space-4) var(--space-5)',
+  },
+  memberHeader: {
+    display: 'flex', alignItems: 'center', gap: 'var(--space-3)',
+  },
+  docsBlock: {
+    marginTop: 'var(--space-3)',
+    marginLeft: 48,
+    paddingLeft: 'var(--space-3)',
+    borderLeft: '2px solid var(--color-gray-100)',
+  },
+  docsHeader: {
+    display: 'flex', alignItems: 'center', gap: 'var(--space-2)',
+    marginBottom: 'var(--space-2)',
+  },
+  docsHeaderText: {
+    fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-gray-500)',
+    textTransform: 'uppercase', letterSpacing: '0.04em',
+  },
+  docsEmpty: {
+    margin: 0, fontSize: '0.8125rem', color: 'var(--color-gray-400)', fontStyle: 'italic',
+  },
+  docsList: {
+    listStyle: 'none', margin: 0, padding: 0,
+    display: 'flex', flexDirection: 'column', gap: 'var(--space-1)',
+  },
+  docItem: {
+    display: 'flex', alignItems: 'center', gap: 'var(--space-2)',
+    padding: '0.35rem 0.5rem', borderRadius: 'var(--radius-sm)',
+    backgroundColor: 'var(--color-gray-50)',
+    fontSize: '0.8125rem',
+  },
+  docName: {
+    flex: 1, color: 'var(--color-gray-800)', fontWeight: 500,
+    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+  },
+  docMeta: {
+    fontSize: '0.75rem', color: 'var(--color-gray-500)', flexShrink: 0,
   },
   avatar: {
     width: 36, height: 36, borderRadius: 'var(--radius-full)',

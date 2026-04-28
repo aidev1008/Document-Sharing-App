@@ -91,9 +91,13 @@ exports.createFolder = async (req, res) => {
   }
 };
 
-// Get folder contents — scoped by orgId
+// Get folder contents — scoped by orgId. Viewers don't navigate folders.
 exports.getFolderContents = async (req, res) => {
   try {
+    if (req.user.role === ROLES.VIEWER) {
+      return res.status(403).json({ message: 'Access denied: viewers cannot browse folders' });
+    }
+
     const { folderId } = req.params;
 
     const folder = await Document.findOne({ _id: folderId, orgId: req.orgId, type: 'folder' });
@@ -117,23 +121,65 @@ exports.getFolderContents = async (req, res) => {
 };
 
 // Get all root documents — scoped by orgId, enriched with share info
+// Viewers see ONLY files from active shares where their email is a recipient.
+// Other roles see the full root listing of their org.
 exports.getAllDocuments = async (req, res) => {
   try {
-    const documents = await Document.find({ parentFolder: null, orgId: req.orgId })
-      .populate('uploadedBy', 'name email')
-      .sort({ type: 1, name: 1 });
+    const isViewer = req.user.role === ROLES.VIEWER;
+
+    let documents;
+
+    if (isViewer) {
+      // A viewer's access is determined by the share grant, NOT by their own
+      // orgId. The recipient may have signed up in a different org (or been
+      // an existing user in another org) — they should still see anything
+      // explicitly shared with their email.
+      const userEmail = req.user.email.toLowerCase();
+      const escapedEmail = userEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+      const matchingShares = await Share.find({
+        expiresAt: { $gt: new Date() },
+        isActive: { $ne: false },
+        sharedWithEmails: { $regex: `^${escapedEmail}$`, $options: 'i' },
+      });
+
+      const sharedFileIds = [
+        ...new Set(matchingShares.flatMap((s) => s.fileIds.map((id) => id.toString()))),
+      ];
+
+      if (sharedFileIds.length === 0) {
+        return res.json({ message: '✅ Documents retrieved', data: [] });
+      }
+
+      // Viewers see shared files flat (no folder hierarchy), files only.
+      // No orgId filter — the share record itself is the access grant.
+      documents = await Document.find({
+        _id: { $in: sharedFileIds },
+        type: 'file',
+      })
+        .populate('uploadedBy', 'name email')
+        .sort({ name: 1 });
+    } else {
+      documents = await Document.find({ parentFolder: null, orgId: req.orgId })
+        .populate('uploadedBy', 'name email')
+        .sort({ type: 1, name: 1 });
+    }
 
     const enrichedDocuments = await Promise.all(
       documents.map(async (doc) => {
-        const shares = await Share.find({ fileIds: doc._id, orgId: req.orgId });
-
-        const sharedWithEmails = [];
-        for (const share of shares) {
-          if (new Date(share.expiresAt) > new Date() && !share.used) {
-            sharedWithEmails.push(...share.sharedWithEmails);
-          }
-        }
-        const uniqueEmails = [...new Set(sharedWithEmails)];
+        // Don't leak the full recipient list to viewers
+        const sharedWithEmails = isViewer
+          ? []
+          : await (async () => {
+              const shares = await Share.find({ fileIds: doc._id, orgId: req.orgId });
+              const emails = [];
+              for (const share of shares) {
+                if (new Date(share.expiresAt) > new Date() && !share.used) {
+                  emails.push(...share.sharedWithEmails);
+                }
+              }
+              return [...new Set(emails)];
+            })();
 
         return {
           _id: doc._id,
@@ -144,7 +190,7 @@ exports.getAllDocuments = async (req, res) => {
             mimeType: doc.mimeType,
           }),
           uploadedBy: doc.uploadedBy ? doc.uploadedBy.name : 'Unknown',
-          sharedWithEmails: uniqueEmails,
+          sharedWithEmails,
           createdAt: doc.createdAt,
         };
       })

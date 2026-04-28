@@ -12,7 +12,6 @@ const Shares = () => {
   const [emailInput, setEmailInput] = useState('');
   const [emails, setEmails] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [requiresAuth, setRequiresAuth] = useState(false);
   const [shares, setShares] = useState([]);
   const [generatedLink, setGeneratedLink] = useState('');
   const [generatedShareId, setGeneratedShareId] = useState('');
@@ -86,7 +85,7 @@ const Shares = () => {
     if (finalEmails.length === 0) { setError('Please add at least one recipient email'); return; }
     setLoading(true); setError(''); setSuccess(''); setGeneratedLink(''); setGeneratedShareId('');
     try {
-      const response = await shareService.createShare(selectedFiles, finalEmails, { requiresAuth });
+      const response = await shareService.createShare(selectedFiles, finalEmails);
       const shareData = response.data.data || response.data;
       const token = shareData.token;
       const shareLink = shareData.shareLink || `${window.location.origin}/guest-access/${token}`;
@@ -279,23 +278,7 @@ const Shares = () => {
           )}
         </div>
 
-        {/* Require Login Toggle */}
-        <div style={s.toggleSection}>
-          <label style={s.toggleLabel}>
-            <input
-              type="checkbox"
-              checked={requiresAuth}
-              onChange={(e) => setRequiresAuth(e.target.checked)}
-              style={s.checkbox}
-            />
-            <span>Require recipients to sign in before downloading</span>
-          </label>
-          {requiresAuth && (
-            <p style={s.toggleHint}>
-              Recipients will need to verify their email by logging in or creating an account before accessing files.
-            </p>
-          )}
-        </div>
+        {/* Sign-in is always required server-side; toggle removed. */}
 
         {/* Create */}
         <button

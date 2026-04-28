@@ -9,7 +9,6 @@ import Documents from './pages/Documents';
 import Upload from './pages/Upload';
 import Shares from './pages/Shares';
 import GuestAccess from './pages/GuestAccess';
-import Dashboard from './pages/Dashboard';
 import InviteTeam from './pages/InviteTeam';
 import AcceptInvite from './pages/AcceptInvite';
 import AllowedRecipients from './pages/AllowedRecipients';
@@ -33,7 +32,7 @@ function App() {
         <Route
           path="/upload"
           element={
-            <ProtectedRoute>
+            <ProtectedRoute allowedRoles={['owner', 'admin', 'editor']}>
               <Upload />
             </ProtectedRoute>
           }
@@ -41,23 +40,17 @@ function App() {
         <Route
           path="/shares"
           element={
-            <ProtectedRoute>
+            <ProtectedRoute allowedRoles={['owner', 'admin', 'editor']}>
               <Shares />
             </ProtectedRoute>
           }
         />
-        <Route
-          path="/dashboard"
-          element={
-            <ProtectedRoute>
-              <Dashboard />
-            </ProtectedRoute>
-          }
-        />
+        {/* Dashboard hidden in simplified product — redirect to documents */}
+        <Route path="/dashboard" element={<Navigate to="/documents" replace />} />
         <Route
           path="/team"
           element={
-            <ProtectedRoute>
+            <ProtectedRoute allowedRoles={['owner', 'admin']}>
               <InviteTeam />
             </ProtectedRoute>
           }
@@ -65,7 +58,7 @@ function App() {
         <Route
           path="/settings/recipients"
           element={
-            <ProtectedRoute>
+            <ProtectedRoute allowedRoles={['owner', 'admin']}>
               <AllowedRecipients />
             </ProtectedRoute>
           }

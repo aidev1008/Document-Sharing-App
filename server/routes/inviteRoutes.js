@@ -6,6 +6,7 @@ const {
   acceptInvite,
   getInvitations,
   getMembers,
+  getMembersWithShares,
   revokeInvite,
 } = require('../controllers/inviteController');
 
@@ -19,6 +20,9 @@ router.get('/invitations', protect, authorize(...ROLES.ADMIN_ROLES), getInvitati
 
 // List all org members (owner/admin can view)
 router.get('/members', protect, authorize(...ROLES.ADMIN_ROLES), getMembers);
+
+// List org members with the documents each one was shared (owner/admin only)
+router.get('/members-with-shares', protect, authorize(...ROLES.ADMIN_ROLES), getMembersWithShares);
 
 // Revoke invitation (owner only)
 router.delete('/invitations/:inviteId', protect, authorize(ROLES.OWNER), revokeInvite);

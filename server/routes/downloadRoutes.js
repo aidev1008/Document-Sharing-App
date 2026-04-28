@@ -11,7 +11,8 @@ router.get('/guest-download/:token/:fileId', guestDownload);
 // Get list of files available for bulk download
 router.get('/guest-download-list/:token', guestDownloadBulk);
 
-// Download file for authenticated user — owner, admin, editor
-router.get('/download/:fileId', protect, authorize(...ROLES.WRITE_ROLES), downloadFile);
+// Download file for authenticated user — viewers reach the controller too;
+// it enforces share-based access for them.
+router.get('/download/:fileId', protect, authorize(...ROLES.ALL_ROLES), downloadFile);
 
 module.exports = router;

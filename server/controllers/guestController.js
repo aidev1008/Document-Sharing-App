@@ -85,7 +85,12 @@ exports.guestAccess = async (req, res) => {
     }
 
     // ── Restricted share: requires authentication ──
-    if (share.requiresAuth) {
+    // Treat any share with a non-empty recipient list as auth-required, even
+    // if the stored requiresAuth flag is false. This protects shares created
+    // before the requiresAuth bug fix and enforces the security rule
+    // "user.email ∈ sharedWithEmails" unconditionally.
+    const hasRecipients = Array.isArray(share.sharedWithEmails) && share.sharedWithEmails.length > 0;
+    if (share.requiresAuth || hasRecipients) {
       const user = await extractUser(req);
 
       // Not logged in → tell frontend to prompt for login/register

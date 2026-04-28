@@ -6,7 +6,6 @@ import {
   Upload,
   Share2,
   Users,
-  BarChart3,
   LogOut,
   Shield,
   Settings,
@@ -288,8 +287,6 @@ const Navbar = () => {
               )}
               {['owner', 'admin'].includes(user.role) &&
                 navLink('/team', 'Team', Users)}
-              {user.role === 'owner' &&
-                navLink('/dashboard', 'Dashboard', BarChart3)}
               {['owner', 'admin'].includes(user.role) &&
                 navLink('/settings/recipients', 'Settings', Settings)}
 
@@ -370,8 +367,6 @@ const Navbar = () => {
               )}
               {['owner', 'admin'].includes(user.role) &&
                 navLink('/team', 'Team', Users)}
-              {user.role === 'owner' &&
-                navLink('/dashboard', 'Dashboard', BarChart3)}
               {['owner', 'admin'].includes(user.role) &&
                 navLink('/settings/recipients', 'Settings', Settings)}
               <button onClick={handleLogout} style={{ ...s.logoutBtn, marginTop: '1rem', width: '100%', justifyContent: 'center' }}>
