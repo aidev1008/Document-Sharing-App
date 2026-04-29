@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { documentService, shareService } from '../services/api';
+import { copyToClipboard } from '../utils/clipboard';
 import {
   Share2, Mail, Plus, X, Link2, Copy, Check, Send, Trash2,
   AlertCircle, CheckCircle2, ShieldAlert, Clock, Download, Loader2,
@@ -104,10 +105,14 @@ const Shares = () => {
     finally { setLoading(false); }
   };
 
-  const handleCopyLink = (link) => {
-    navigator.clipboard.writeText(link);
-    setCopiedId(link);
-    setTimeout(() => setCopiedId(null), 2000);
+  const handleCopyLink = async (link) => {
+    const ok = await copyToClipboard(link);
+    if (ok) {
+      setCopiedId(link);
+      setTimeout(() => setCopiedId(null), 2000);
+    } else {
+      setError('Could not copy automatically — please copy the link manually.');
+    }
   };
 
   const handleDeleteShare = async (shareId) => {

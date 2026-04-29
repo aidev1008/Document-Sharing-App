@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { inviteService } from '../services/api';
+import { copyToClipboard } from '../utils/clipboard';
 import {
   Users, Mail, Send, Copy, X, ShieldAlert, UserPlus,
   CheckCircle2, AlertCircle, Clock, Loader2, UserCheck, Info,
@@ -71,11 +72,15 @@ const InviteTeam = () => {
     } catch (err) { setError('Failed to revoke invitation'); }
   };
 
-  const handleCopyLink = (token) => {
+  const handleCopyLink = async (token) => {
     const link = `${window.location.origin}/accept-invite/${token}`;
-    navigator.clipboard.writeText(link);
-    setSuccess('Invite link copied!');
-    setTimeout(() => setSuccess(''), 2000);
+    const ok = await copyToClipboard(link);
+    if (ok) {
+      setSuccess('Invite link copied!');
+      setTimeout(() => setSuccess(''), 2000);
+    } else {
+      setError('Could not copy automatically — please copy the link manually.');
+    }
   };
 
   if (!isAllowed) {
