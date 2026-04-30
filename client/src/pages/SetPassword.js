@@ -2,7 +2,10 @@ import React, { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { authService } from '../services/api';
 import { cleanMessage } from '../utils/cleanMessage';
-import { Mail, Lock, Eye, EyeOff, ArrowRight, Loader2, Shield } from 'lucide-react';
+import {
+  Mail, Lock, Eye, EyeOff, ArrowRight, Loader2,
+  Shield, CheckCircle2, KeyRound,
+} from 'lucide-react';
 
 // First-login flow for admin-created accounts. The backend's setPassword
 // endpoint refuses to overwrite an already-set password, so this page is
@@ -21,6 +24,7 @@ const SetPassword = () => {
   const [apiError, setApiError] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
   const navigate = useNavigate();
 
   const validateForm = () => {
@@ -63,97 +67,180 @@ const SetPassword = () => {
     }
   };
 
+  const meetsLength = formData.password.length >= 6;
+  const passwordsMatch =
+    formData.password.length > 0 &&
+    formData.confirmPassword.length > 0 &&
+    formData.password === formData.confirmPassword;
+
   return (
     <div style={s.page}>
-      <div style={s.card}>
-        <div style={s.brand}>
-          <div style={s.logo}>
-            <Shield size={22} color="white" />
-          </div>
-          <span style={s.brandText}>SecureShare</span>
-        </div>
-
-        <div style={s.header}>
-          <h1 style={s.title}>Set your password</h1>
-          <p style={s.subtitle}>
-            Your account was created by an administrator. Choose a password to
-            activate it and sign in.
+      <div style={s.left}>
+        <div style={s.leftContent}>
+          <div style={s.leftLogo}><Shield size={28} color="white" /></div>
+          <h2 style={s.leftTitle}>Activate your account</h2>
+          <p style={s.leftText}>
+            Your administrator created your account. Choose a secure password
+            to finish setting up and start collaborating.
           </p>
+          <div style={s.leftFeature}>
+            <KeyRound size={20} color="#A5B4FC" />
+            <span>Your password is encrypted and stored securely</span>
+          </div>
         </div>
+      </div>
 
-        {apiError && <div style={s.alert}>{apiError}</div>}
-
-        <form onSubmit={handleSubmit} style={s.form}>
-          <div style={s.formGroup}>
-            <label htmlFor="email" style={s.label}>Email</label>
-            <div style={s.inputWrap}>
-              <Mail size={18} color="var(--color-gray-400)" style={s.inputIcon} />
-              <input
-                id="email"
-                type="email"
-                name="email"
-                value={formData.email}
-                onChange={handleChange}
-                placeholder="you@company.com"
-                style={{ ...s.input, borderColor: errors.email ? 'var(--color-error)' : 'var(--border-color)' }}
-                autoComplete="email"
-                disabled={loading || !!prefillEmail}
-              />
-            </div>
-            {errors.email && <span style={s.fieldError}>{errors.email}</span>}
+      <div style={s.right}>
+        <div style={s.card}>
+          <div style={s.header}>
+            <h1 style={s.title}>Set your password</h1>
+            <p style={s.subtitle}>
+              Create a password to activate your account and sign in.
+            </p>
           </div>
 
-          <div style={s.formGroup}>
-            <label htmlFor="password" style={s.label}>New password</label>
-            <div style={s.inputWrap}>
-              <Lock size={18} color="var(--color-gray-400)" style={s.inputIcon} />
-              <input
-                id="password"
-                type={showPassword ? 'text' : 'password'}
-                name="password"
-                value={formData.password}
-                onChange={handleChange}
-                placeholder="At least 6 characters"
-                style={{ ...s.input, borderColor: errors.password ? 'var(--color-error)' : 'var(--border-color)' }}
-                autoComplete="new-password"
-                disabled={loading}
-              />
-              <button type="button" onClick={() => setShowPassword(!showPassword)} style={s.toggleBtn} tabIndex={-1}>
-                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-              </button>
-            </div>
-            {errors.password && <span style={s.fieldError}>{errors.password}</span>}
-          </div>
+          {apiError && <div style={s.alert}>{apiError}</div>}
 
-          <div style={s.formGroup}>
-            <label htmlFor="confirmPassword" style={s.label}>Confirm password</label>
-            <div style={s.inputWrap}>
-              <Lock size={18} color="var(--color-gray-400)" style={s.inputIcon} />
-              <input
-                id="confirmPassword"
-                type={showPassword ? 'text' : 'password'}
-                name="confirmPassword"
-                value={formData.confirmPassword}
-                onChange={handleChange}
-                placeholder="Re-enter password"
-                style={{ ...s.input, borderColor: errors.confirmPassword ? 'var(--color-error)' : 'var(--border-color)' }}
-                autoComplete="new-password"
-                disabled={loading}
-              />
+          <form onSubmit={handleSubmit} style={s.form} noValidate>
+            <div style={s.formGroup}>
+              <label htmlFor="email" style={s.label}>Email</label>
+              <div style={s.inputWrap}>
+                <Mail size={18} color="var(--color-gray-400)" style={s.inputIcon} />
+                <input
+                  id="email"
+                  type="email"
+                  name="email"
+                  value={formData.email}
+                  onChange={handleChange}
+                  placeholder="you@company.com"
+                  style={{
+                    ...s.input,
+                    borderColor: errors.email ? 'var(--color-error)' : 'var(--border-color)',
+                    backgroundColor: prefillEmail ? 'var(--color-gray-50)' : 'var(--bg-card)',
+                    cursor: prefillEmail ? 'not-allowed' : 'text',
+                  }}
+                  autoComplete="email"
+                  disabled={loading || !!prefillEmail}
+                  aria-invalid={!!errors.email}
+                  aria-describedby={errors.email ? 'email-error' : undefined}
+                />
+              </div>
+              {errors.email && <span id="email-error" style={s.fieldError}>{errors.email}</span>}
             </div>
-            {errors.confirmPassword && <span style={s.fieldError}>{errors.confirmPassword}</span>}
-          </div>
 
-          <button
-            type="submit"
-            disabled={loading}
-            style={{ ...s.submitBtn, opacity: loading ? 0.7 : 1, cursor: loading ? 'not-allowed' : 'pointer' }}
-          >
-            {loading
-              ? <><Loader2 size={18} style={{ animation: 'spin 1s linear infinite' }} /> Activating...</>
-              : <>Activate account <ArrowRight size={18} /></>}
-          </button>
-        </form>
+            <div style={s.formGroup}>
+              <label htmlFor="password" style={s.label}>New password</label>
+              <div style={s.inputWrap}>
+                <Lock size={18} color="var(--color-gray-400)" style={s.inputIcon} />
+                <input
+                  id="password"
+                  type={showPassword ? 'text' : 'password'}
+                  name="password"
+                  value={formData.password}
+                  onChange={handleChange}
+                  placeholder="At least 6 characters"
+                  style={{
+                    ...s.input,
+                    borderColor: errors.password ? 'var(--color-error)' : 'var(--border-color)',
+                  }}
+                  autoComplete="new-password"
+                  autoFocus={!!prefillEmail}
+                  disabled={loading}
+                  aria-invalid={!!errors.password}
+                  aria-describedby={errors.password ? 'password-error' : 'password-hint'}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  style={s.toggleBtn}
+                  tabIndex={-1}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </div>
+              {errors.password ? (
+                <span id="password-error" style={s.fieldError}>{errors.password}</span>
+              ) : (
+                <div id="password-hint" style={s.hintRow}>
+                  <CheckCircle2
+                    size={14}
+                    color={meetsLength ? 'var(--color-success, #16a34a)' : 'var(--color-gray-300)'}
+                  />
+                  <span style={{
+                    ...s.hintText,
+                    color: meetsLength ? 'var(--color-gray-700)' : 'var(--color-gray-500)',
+                  }}>
+                    At least 6 characters
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div style={s.formGroup}>
+              <label htmlFor="confirmPassword" style={s.label}>Confirm password</label>
+              <div style={s.inputWrap}>
+                <Lock size={18} color="var(--color-gray-400)" style={s.inputIcon} />
+                <input
+                  id="confirmPassword"
+                  type={showConfirm ? 'text' : 'password'}
+                  name="confirmPassword"
+                  value={formData.confirmPassword}
+                  onChange={handleChange}
+                  placeholder="Re-enter password"
+                  style={{
+                    ...s.input,
+                    borderColor: errors.confirmPassword ? 'var(--color-error)' : 'var(--border-color)',
+                  }}
+                  autoComplete="new-password"
+                  disabled={loading}
+                  aria-invalid={!!errors.confirmPassword}
+                  aria-describedby={errors.confirmPassword ? 'confirm-error' : undefined}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirm((v) => !v)}
+                  style={s.toggleBtn}
+                  tabIndex={-1}
+                  aria-label={showConfirm ? 'Hide password' : 'Show password'}
+                >
+                  {showConfirm ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </div>
+              {errors.confirmPassword ? (
+                <span id="confirm-error" style={s.fieldError}>{errors.confirmPassword}</span>
+              ) : passwordsMatch ? (
+                <div style={s.hintRow}>
+                  <CheckCircle2 size={14} color="var(--color-success, #16a34a)" />
+                  <span style={{ ...s.hintText, color: 'var(--color-gray-700)' }}>
+                    Passwords match
+                  </span>
+                </div>
+              ) : null}
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              style={{
+                ...s.submitBtn,
+                opacity: loading ? 0.7 : 1,
+                cursor: loading ? 'not-allowed' : 'pointer',
+              }}
+            >
+              {loading
+                ? <><Loader2 size={18} style={{ animation: 'spin 1s linear infinite' }} /> Activating...</>
+                : <>Activate account <ArrowRight size={18} /></>}
+            </button>
+          </form>
+
+          <div style={s.footer}>
+            <p style={s.footerText}>
+              Already activated?{' '}
+              <a href="/login" style={s.link}>Sign in</a>
+            </p>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -161,56 +248,125 @@ const SetPassword = () => {
 
 const s = {
   page: {
+    display: 'flex',
     minHeight: '100vh',
+    flexWrap: 'wrap',
+  },
+  left: {
+    flex: '1 1 360px',
+    minHeight: 280,
+    background: 'linear-gradient(135deg, var(--color-gray-900) 0%, #1E1B4B 100%)',
     display: 'flex', alignItems: 'center', justifyContent: 'center',
-    backgroundColor: 'var(--color-gray-50)', padding: 'var(--space-6)',
+    padding: 'var(--space-8)',
   },
-  card: {
-    width: '100%', maxWidth: 440,
-    backgroundColor: 'var(--bg-card)', borderRadius: 'var(--radius-lg)',
-    border: '1px solid var(--border-color)', boxShadow: 'var(--shadow-md)',
-    padding: 'var(--space-7)',
-  },
-  brand: { display: 'flex', alignItems: 'center', gap: 'var(--space-3)', marginBottom: 'var(--space-6)' },
-  logo: {
-    width: 36, height: 36, borderRadius: 'var(--radius-md)',
+  leftContent: { maxWidth: 380, color: 'white' },
+  leftLogo: {
+    width: 52, height: 52, borderRadius: 'var(--radius-lg)',
     backgroundColor: 'var(--color-primary)',
     display: 'flex', alignItems: 'center', justifyContent: 'center',
+    marginBottom: 'var(--space-8)',
   },
-  brandText: { fontWeight: 700, color: 'var(--color-gray-900)', fontSize: '1rem' },
-  header: { marginBottom: 'var(--space-5)' },
-  title: { fontSize: '1.5rem', fontWeight: 700, color: 'var(--color-gray-900)', margin: '0 0 var(--space-2) 0', letterSpacing: '-0.01em' },
-  subtitle: { color: 'var(--color-gray-500)', fontSize: '0.9375rem', margin: 0, lineHeight: 1.5 },
+  leftTitle: {
+    fontSize: '2rem', fontWeight: 700,
+    margin: '0 0 var(--space-4) 0',
+    letterSpacing: '-0.02em', lineHeight: 1.2,
+  },
+  leftText: {
+    color: 'var(--color-gray-400)', lineHeight: 1.7,
+    margin: '0 0 var(--space-6) 0',
+  },
+  leftFeature: {
+    display: 'flex', alignItems: 'center', gap: 'var(--space-3)',
+    color: 'var(--color-gray-300)', fontSize: '0.9375rem',
+  },
+
+  right: {
+    flex: '1 1 360px',
+    display: 'flex', alignItems: 'center', justifyContent: 'center',
+    padding: 'var(--space-8)',
+    backgroundColor: 'var(--bg-page)',
+  },
+  card: { maxWidth: 440, width: '100%' },
+  header: { marginBottom: 'var(--space-7)' },
+  title: {
+    fontSize: '1.75rem', fontWeight: 700,
+    color: 'var(--color-gray-900)',
+    margin: '0 0 var(--space-2) 0',
+    letterSpacing: '-0.02em',
+  },
+  subtitle: {
+    color: 'var(--color-gray-500)',
+    fontSize: '0.9375rem', margin: 0, lineHeight: 1.5,
+  },
+
   alert: {
-    marginBottom: 'var(--space-4)',
+    backgroundColor: 'var(--color-error-light)',
+    color: 'var(--color-error-dark)',
     padding: 'var(--space-3) var(--space-4)',
-    backgroundColor: 'var(--color-error-light)', color: 'var(--color-error-dark)',
-    borderRadius: 'var(--radius-md)', fontSize: '0.875rem',
+    borderRadius: 'var(--radius-md)',
+    marginBottom: 'var(--space-5)',
+    fontSize: '0.875rem',
+    border: '1px solid rgba(239,68,68,0.2)',
   },
-  form: { display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' },
-  formGroup: { display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' },
-  label: { fontSize: '0.875rem', fontWeight: 500, color: 'var(--color-gray-700)' },
-  inputWrap: { position: 'relative' },
-  inputIcon: { position: 'absolute', left: 'var(--space-3)', top: '50%', transform: 'translateY(-50%)' },
+
+  form: { display: 'flex', flexDirection: 'column' },
+  formGroup: { marginBottom: 'var(--space-5)' },
+  label: {
+    display: 'block',
+    marginBottom: 'var(--space-2)',
+    fontWeight: 500,
+    color: 'var(--color-gray-700)',
+    fontSize: '0.875rem',
+  },
+  inputWrap: { position: 'relative', display: 'flex', alignItems: 'center' },
+  inputIcon: { position: 'absolute', left: 12, pointerEvents: 'none' },
   input: {
-    width: '100%', padding: '0.7rem 2.5rem 0.7rem 2.5rem',
-    borderWidth: '1.5px', borderStyle: 'solid', borderRadius: 'var(--radius-md)',
-    fontSize: '0.9375rem', fontFamily: 'inherit', boxSizing: 'border-box',
+    width: '100%',
+    padding: '0.75rem 2.75rem 0.75rem 2.5rem',
+    borderRadius: 'var(--radius-md)',
+    borderWidth: '1.5px', borderStyle: 'solid',
+    fontSize: '0.9375rem', fontFamily: 'inherit',
     transition: 'var(--transition-fast)',
+    backgroundColor: 'var(--bg-card)',
+    boxSizing: 'border-box',
+    outline: 'none',
   },
   toggleBtn: {
-    position: 'absolute', right: 'var(--space-3)', top: '50%', transform: 'translateY(-50%)',
-    background: 'none', border: 'none', cursor: 'pointer', padding: 4, color: 'var(--color-gray-400)',
+    position: 'absolute', right: 10,
+    background: 'none', border: 'none',
+    cursor: 'pointer',
+    color: 'var(--color-gray-400)',
+    padding: 4,
     display: 'flex', alignItems: 'center',
   },
-  fieldError: { color: 'var(--color-error)', fontSize: '0.8125rem' },
+  fieldError: {
+    display: 'block',
+    color: 'var(--color-error)',
+    fontSize: '0.8125rem',
+    marginTop: 'var(--space-2)',
+  },
+  hintRow: {
+    display: 'flex', alignItems: 'center',
+    gap: 'var(--space-2)',
+    marginTop: 'var(--space-2)',
+  },
+  hintText: { fontSize: '0.8125rem' },
+
   submitBtn: {
-    marginTop: 'var(--space-2)', padding: '0.75rem 1rem',
-    backgroundColor: 'var(--color-primary)', color: 'white', border: 'none',
-    borderRadius: 'var(--radius-md)', fontSize: '0.9375rem', fontWeight: 600,
-    display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 'var(--space-2)',
+    marginTop: 'var(--space-2)',
+    width: '100%',
+    padding: '0.85rem 1rem',
+    backgroundColor: 'var(--color-primary)',
+    color: 'white', border: 'none',
+    borderRadius: 'var(--radius-md)',
+    fontSize: '0.9375rem', fontWeight: 600,
+    display: 'flex', alignItems: 'center', justifyContent: 'center',
+    gap: 'var(--space-2)',
     transition: 'var(--transition-fast)',
   },
+  footer: { textAlign: 'center', marginTop: 'var(--space-7)' },
+  footerText: { color: 'var(--color-gray-500)', fontSize: '0.875rem' },
+  link: { color: 'var(--color-primary)', textDecoration: 'none', fontWeight: 600 },
 };
 
 export default SetPassword;
