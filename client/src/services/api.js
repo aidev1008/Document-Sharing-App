@@ -50,16 +50,21 @@ export const authService = {
   login: (data) => api.post('/auth/login', data),
   checkUser: (email) => api.post('/auth/check-user', { email }),
   guestRegister: (data) => api.post('/auth/guest-register', data),
+  setPassword: (email, password) => api.post('/auth/set-password', { email, password }),
   logout: () => {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
   },
 };
 
+// Admin-only user management. Backend enforces role; this is just a thin wrapper.
+export const userService = {
+  createUser: (name, email) => api.post('/users/create', { name, email }),
+};
+
 export const documentService = {
-  getDocuments: () => api.get('/documents'),
-  getAllDocuments: () => api.get('/documents'),
-  getUserDocuments: () => api.get('/documents/my-documents'),
+  getMyDocuments: () => api.get('/documents/my'),
+  getSharedDocuments: () => api.get('/documents/shared'),
   uploadFile: (file, parentFolderId = null) => {
     const formData = new FormData();
     formData.append('file', file);

@@ -17,16 +17,32 @@ const UserSchema = new mongoose.Schema(
         'Please provide a valid email',
       ],
     },
+    // Optional at the model level so admin-created users (status='pending') can
+    // exist without a password until they complete first-login setup. Length
+    // validation runs only when the field is present.
     password: {
       type: String,
-      required: [true, 'Please provide a password'],
       minlength: 6,
       select: false,
     },
     role: {
       type: String,
-      enum: ['owner', 'admin', 'editor', 'viewer'],
-      default: 'viewer',
+      enum: ['user', 'admin'],
+      default: 'user',
+    },
+    // True once the user has set their own password. False = the account was
+    // created by an admin and the user must visit the Set Password page on
+    // first login. Defaults to true so existing users (pre-feature) stay valid.
+    isPasswordSet: {
+      type: Boolean,
+      default: true,
+    },
+    // Lifecycle marker. 'pending' = admin-created, awaiting first-login setup.
+    // 'active' = normal account (default for backward-compat with existing rows).
+    status: {
+      type: String,
+      enum: ['pending', 'active'],
+      default: 'active',
     },
     orgId: {
       type: mongoose.Schema.Types.ObjectId,

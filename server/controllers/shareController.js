@@ -3,9 +3,9 @@ const bcrypt = require('bcryptjs');
 const Share = require('../models/Share');
 const Document = require('../models/Document');
 const AllowedRecipient = require('../models/AllowedRecipient');
-const ROLES = require('../constants/roles');
 const { sendShareEmail } = require('../config/mail');
 const createNotification = require('../utils/createNotification');
+const { expandToFiles } = require('../utils/folderAccess');
 
 // Create share link — scoped by orgId
 exports.createShare = async (req, res) => {
@@ -26,20 +26,28 @@ exports.createShare = async (req, res) => {
       return res.status(404).json({ message: '❌ One or more files not found in your organization' });
     }
 
-    // Editors can only share their own files
-    if (req.user.role === ROLES.EDITOR) {
-      const allOwned = documents.every(
-        (doc) => doc.uploadedBy.toString() === req.user._id.toString()
-      );
-      if (!allOwned) {
-        return res.status(403).json({ message: 'Access denied: you can only share your own files' });
-      }
+    // Phase 4: ownership-based access control. Every user may only share files they own.
+    const allOwned = documents.every(
+      (doc) => doc.uploadedBy.toString() === req.user._id.toString()
+    );
+    if (!allOwned) {
+      return res.status(403).json({ message: 'Access denied: you can only share your own files' });
     }
 
     const emailRegex = /^\w+([\.-]?\w+)*@\w+([\.-]?\w+)*(\.\w{2,3})+$/;
     const invalidEmails = sharedWithEmails.filter((email) => !emailRegex.test(email));
     if (invalidEmails.length > 0) {
       return res.status(400).json({ message: '❌ Invalid email address(es)', invalidEmails });
+    }
+
+    // Reject self-shares — the caller already owns these files; sharing with
+    // themselves would create a confusing duplicate in their Shared With Me tab.
+    const selfEmail = req.user.email.toLowerCase();
+    const includesSelf = sharedWithEmails.some(
+      (email) => String(email).trim().toLowerCase() === selfEmail
+    );
+    if (includesSelf) {
+      return res.status(400).json({ message: 'You cannot share a file with yourself.' });
     }
 
     // ── Domain / Email restriction check ──
@@ -161,8 +169,8 @@ exports.sendShareEmails = async (req, res) => {
       return res.status(404).json({ message: '❌ Share not found' });
     }
 
-    if (req.user.role === ROLES.EDITOR &&
-        share.createdBy._id.toString() !== req.user._id.toString()) {
+    // Phase 4: only the share creator may resend its emails.
+    if (share.createdBy._id.toString() !== req.user._id.toString()) {
       return res.status(403).json({ message: 'Access denied: you can only send emails for your own shares' });
     }
 
@@ -239,11 +247,23 @@ exports.getShare = async (req, res) => {
       return res.status(403).json({ message: '❌ Share link has already been used' });
     }
 
+    // Guest view: flatten any shared folders into their descendant files so
+    // the recipient sees a downloadable list. Folders themselves cannot be
+    // downloaded via the guest link, so we don't expose them here.
+    const fileDocs = await expandToFiles(share.fileIds.map((f) => f._id));
+    const files = fileDocs.map((f) => ({
+      _id: f._id,
+      name: f.name,
+      type: f.type,
+      fileSize: f.fileSize,
+      mimeType: f.mimeType,
+    }));
+
     res.json({
       message: '✅ Share found',
       data: {
         shareId: share._id,
-        files: share.fileIds,
+        files,
         sharedWithEmails: share.sharedWithEmails,
         sharedBy: share.createdBy ? share.createdBy.name : 'Unknown',
         createdAt: share.createdAt,
@@ -257,16 +277,11 @@ exports.getShare = async (req, res) => {
   }
 };
 
-// Get all shares — scoped by orgId, filtered by role
+// Get all shares — scoped to the caller's own shares.
+// Phase 5: admins no longer see other users' shares; every user sees only theirs.
 exports.getShares = async (req, res) => {
   try {
-    // Build query scoped to the user's org
-    const query = { orgId: req.orgId };
-
-    // Non-owner/admin users only see their own shares
-    if (!ROLES.ADMIN_ROLES.includes(req.user.role)) {
-      query.createdBy = req.user._id;
-    }
+    const query = { orgId: req.orgId, createdBy: req.user._id };
 
     const shares = await Share.find(query)
       .populate('fileIds', 'name type')
@@ -306,9 +321,8 @@ exports.deleteShare = async (req, res) => {
       return res.status(404).json({ message: '❌ Share not found' });
     }
 
-    // Editors can only delete their own shares
-    if (req.user.role === ROLES.EDITOR &&
-        share.createdBy.toString() !== req.user._id.toString()) {
+    // Phase 4: only the share creator may delete it.
+    if (share.createdBy.toString() !== req.user._id.toString()) {
       return res.status(403).json({ message: 'Access denied: you can only delete your own shares' });
     }
 

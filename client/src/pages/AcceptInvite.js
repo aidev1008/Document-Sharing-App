@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { inviteService } from '../services/api';
+import { cleanMessage } from '../utils/cleanMessage';
 import { User, Lock, Eye, EyeOff, ArrowRight, Loader2, Users, Shield } from 'lucide-react';
 
 const AcceptInvite = () => {
@@ -30,7 +31,7 @@ const AcceptInvite = () => {
       localStorage.setItem('user', JSON.stringify(user));
       navigate('/documents');
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to accept invitation. It may be expired or invalid.');
+      setError(cleanMessage(err.response?.data?.message) || 'Failed to accept invitation. It may be expired or invalid.');
     } finally { setLoading(false); }
   };
 

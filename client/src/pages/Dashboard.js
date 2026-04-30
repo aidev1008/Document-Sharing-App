@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { dashboardService } from '../services/api';
+import { cleanMessage } from '../utils/cleanMessage';
 import {
   FileText, Folder, Users, Share2, Link2, LinkIcon,
   Download, RefreshCw, Loader2, ShieldAlert, Clock,
@@ -222,7 +223,7 @@ const Dashboard = () => {
   const [docFilter, setDocFilter] = useState('');
 
   const user = JSON.parse(localStorage.getItem('user') || 'null');
-  const isAllowed = user?.role === 'owner';
+  const isAllowed = user?.role === 'admin';
 
   useEffect(() => {
     if (isAllowed) fetchDashboard();
@@ -235,7 +236,7 @@ const Dashboard = () => {
       const response = await dashboardService.getDashboard();
       setData(response.data.data || response.data);
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to load dashboard');
+      setError(cleanMessage(err.response?.data?.message) || 'Failed to load dashboard');
     } finally {
       setLoading(false);
       setRefreshing(false);

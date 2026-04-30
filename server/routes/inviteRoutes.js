@@ -12,20 +12,20 @@ const {
 
 const router = express.Router();
 
-// Send invitation (owner only)
-router.post('/invitations', protect, authorize(ROLES.OWNER), createInvite);
+// Send invitation (admin only)
+router.post('/invitations', protect, authorize(ROLES.ADMIN), createInvite);
 
-// List invitations for org (owner/admin can view)
+// List invitations for org
 router.get('/invitations', protect, authorize(...ROLES.ADMIN_ROLES), getInvitations);
 
-// List all org members (owner/admin can view)
+// List all org members
 router.get('/members', protect, authorize(...ROLES.ADMIN_ROLES), getMembers);
 
-// List org members with the documents each one was shared (owner/admin only)
+// List org members with the documents each one was shared with
 router.get('/members-with-shares', protect, authorize(...ROLES.ADMIN_ROLES), getMembersWithShares);
 
-// Revoke invitation (owner only)
-router.delete('/invitations/:inviteId', protect, authorize(ROLES.OWNER), revokeInvite);
+// Revoke invitation (admin only)
+router.delete('/invitations/:inviteId', protect, authorize(ROLES.ADMIN), revokeInvite);
 
 // Accept invitation (public — no auth required)
 router.post('/invitations/accept/:token', acceptInvite);

@@ -5,7 +5,7 @@ const { getDashboard } = require('../controllers/dashboardController');
 
 const router = express.Router();
 
-// Dashboard — owner only
-router.get('/dashboard', protect, authorize(ROLES.OWNER), getDashboard);
+// Dashboard — admin only
+router.get('/dashboard', protect, authorize(ROLES.ADMIN), getDashboard);
 
 module.exports = router;

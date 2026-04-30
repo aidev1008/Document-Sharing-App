@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { documentService } from '../services/api';
 import {
   CloudUpload, FolderOpen, X, CheckCircle2, AlertCircle,
-  File, Trash2, Loader2, ShieldAlert, UploadCloud,
+  File, Trash2, Loader2, UploadCloud,
 } from 'lucide-react';
 
 const Upload = () => {
@@ -15,18 +15,18 @@ const Upload = () => {
   const [loadingFolders, setLoadingFolders] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const user = JSON.parse(localStorage.getItem('user') || 'null');
-  const canWrite = ['owner', 'admin', 'editor'].includes(user?.role);
 
   const MAX_FILE_SIZE = 20 * 1024 * 1024;
 
   useEffect(() => {
-    if (canWrite) loadFolders();
-  }, [canWrite]);
+    loadFolders();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const loadFolders = async () => {
     setLoadingFolders(true);
     try {
-      const response = await documentService.getDocuments();
+      const response = await documentService.getMyDocuments();
       const folderList = (Array.isArray(response.data) ? response.data : response.data?.data || [])
         .filter((doc) => doc.type === 'folder') || [];
       setFolders(folderList);
@@ -115,17 +115,7 @@ const Upload = () => {
     return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
   };
 
-  if (!canWrite) {
-    return (
-      <div style={s.page}>
-        <div style={s.empty}>
-          <ShieldAlert size={48} color="var(--color-gray-300)" />
-          <h2 style={s.emptyTitle}>Access Restricted</h2>
-          <p style={s.emptyText}>You do not have permission to upload files.</p>
-        </div>
-      </div>
-    );
-  }
+  // Phase 5: every authenticated user may upload their own files.
 
   return (
     <div style={s.page}>

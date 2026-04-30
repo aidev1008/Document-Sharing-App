@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { guestService, authService } from '../services/api';
+import { cleanMessage } from '../utils/cleanMessage';
 import {
   Lock, Download, FileText, Clock, User, AlertTriangle,
   CheckCircle2, Loader2, ArrowRight, ShieldAlert, Home,
@@ -97,7 +98,7 @@ const GuestAccess = () => {
         setNotAllowed(true);
         setError('Your email is not authorized to access this share.');
       } else {
-        const errorMsg = err.response?.data?.message || 'Failed to access share. Link may be invalid or expired.';
+        const errorMsg = cleanMessage(err.response?.data?.message) || 'Failed to access share. Link may be invalid or expired.';
         setError(errorMsg);
         setLinkUsed(errorMsg.includes('already been used') || errorMsg.includes('expired'));
       }
@@ -150,7 +151,7 @@ const GuestAccess = () => {
       if (status === 401) setPasswordError('Incorrect password. Please try again.');
       else if (status === 410) { setError('This share link has expired.'); setRequiresPassword(false); }
       else if (status === 403) { setError('This share link has already been used.'); setLinkUsed(true); setRequiresPassword(false); }
-      else setPasswordError(err.response?.data?.message || 'Verification failed. Please try again.');
+      else setPasswordError(cleanMessage(err.response?.data?.message) || 'Verification failed. Please try again.');
     } finally {
       setVerifying(false);
     }
@@ -223,7 +224,7 @@ const GuestAccess = () => {
         setTimeout(() => setSuccess(''), 3000);
       }
     } catch (err) {
-      const errorMsg = err.response?.data?.message || 'Failed to download file.';
+      const errorMsg = cleanMessage(err.response?.data?.message) || 'Failed to download file.';
       setError(errorMsg);
       if (errorMsg.includes('already been used') || errorMsg.includes('expired') || errorMsg.includes('limit reached')) {
         setLinkUsed(true);

@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { useNavigate, Link, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { authService } from '../services/api';
-import { Mail, Lock, Eye, EyeOff, ArrowRight, Loader2, Shield } from 'lucide-react';
+import { cleanMessage } from '../utils/cleanMessage';
+import { Mail, Lock, Eye, EyeOff, ArrowRight, Loader2, Shield, KeyRound, Info } from 'lucide-react';
 
 const Login = () => {
   const [searchParams] = useSearchParams();
@@ -15,6 +16,11 @@ const Login = () => {
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
+  // 'unknown' = haven't probed the email yet, OR active/nonexistent (don't reveal).
+  // 'pending' = backend confirms this email belongs to an admin-created account
+  // that hasn't activated. We swap the password field for a Set Password CTA.
+  const [accountStatus, setAccountStatus] = useState('unknown');
+  const [checkingAccount, setCheckingAccount] = useState(false);
   const navigate = useNavigate();
 
   React.useEffect(() => {
@@ -25,6 +31,14 @@ const Login = () => {
       setFormData((prev) => ({ ...prev, email: rememberedEmail }));
       setRememberMe(true);
     }
+  }, [prefillEmail]);
+
+  // Probe the prefilled email so the user lands on the activation CTA
+  // directly if their account is pending — no manual blur needed.
+  React.useEffect(() => {
+    if (!prefillEmail) return;
+    handleEmailBlur();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefillEmail]);
 
   const validateForm = () => {
@@ -47,6 +61,35 @@ const Login = () => {
     const { name, value } = e.target;
     setFormData((prev) => ({ ...prev, [name]: value }));
     if (errors[name]) setErrors((prev) => ({ ...prev, [name]: '' }));
+    // Editing the email invalidates any prior pending-account verdict.
+    if (name === 'email' && accountStatus !== 'unknown') {
+      setAccountStatus('unknown');
+    }
+  };
+
+  // Probe the email when the user moves on from the field. We only act on the
+  // 'pending' verdict; for active or nonexistent emails we keep the password
+  // field visible (and don't reveal which it is).
+  const handleEmailBlur = async () => {
+    const email = formData.email.trim().toLowerCase();
+    if (!email || !/^\w+([\.-]?\w+)*@\w+([\.-]?\w+)*(\.\w{2,3})+$/.test(email)) return;
+    setCheckingAccount(true);
+    try {
+      const res = await authService.checkUser(email);
+      if (res.data?.requiresPasswordSetup) setAccountStatus('pending');
+      else setAccountStatus('unknown');
+    } catch {
+      // Probe is a UX nicety — fall back to the standard password flow.
+      setAccountStatus('unknown');
+    } finally {
+      setCheckingAccount(false);
+    }
+  };
+
+  const goToSetPassword = () => {
+    const params = new URLSearchParams({ email: formData.email.trim().toLowerCase() });
+    if (redirectTo) params.set('redirect', redirectTo);
+    navigate(`/set-password?${params.toString()}`);
   };
 
   const handleSubmit = async (e) => {
@@ -57,6 +100,16 @@ const Login = () => {
     setLoading(true);
     try {
       const response = await authService.login(formData);
+      // Admin-created accounts: backend returns 200 with requiresPasswordSetup=true
+      // and no token. Send the user to the Set Password flow.
+      if (response.data?.requiresPasswordSetup) {
+        const params = new URLSearchParams({
+          email: response.data.email || formData.email,
+        });
+        if (redirectTo) params.set('redirect', redirectTo);
+        navigate(`/set-password?${params.toString()}`);
+        return;
+      }
       const { token, user } = response.data;
       localStorage.setItem('token', token);
       localStorage.setItem('user', JSON.stringify(user));
@@ -67,7 +120,7 @@ const Login = () => {
       }
       navigate(redirectTo || '/documents');
     } catch (err) {
-      setApiError(err.response?.data?.message || 'Login failed. Please try again.');
+      setApiError(cleanMessage(err.response?.data?.message) || 'Login failed. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -123,6 +176,7 @@ const Login = () => {
                   name="email"
                   value={formData.email}
                   onChange={handleChange}
+                  onBlur={handleEmailBlur}
                   onKeyPress={handleKeyPress}
                   placeholder="you@company.com"
                   style={{
@@ -132,75 +186,114 @@ const Login = () => {
                   autoComplete="email"
                   disabled={loading}
                 />
+                {checkingAccount && (
+                  <Loader2
+                    size={18}
+                    style={{
+                      position: 'absolute', right: 'var(--space-3)', top: '50%',
+                      transform: 'translateY(-50%)',
+                      animation: 'spin 1s linear infinite',
+                      color: 'var(--color-gray-400)',
+                    }}
+                  />
+                )}
               </div>
               {errors.email && <span style={s.fieldError}>{errors.email}</span>}
             </div>
 
-            <div style={s.formGroup}>
-              <label htmlFor="password" style={s.label}>Password</label>
-              <div style={s.inputWrap}>
-                <Lock size={18} color="var(--color-gray-400)" style={s.inputIcon} />
-                <input
-                  id="password"
-                  type={showPassword ? 'text' : 'password'}
-                  name="password"
-                  value={formData.password}
-                  onChange={handleChange}
-                  onKeyPress={handleKeyPress}
-                  placeholder="Enter your password"
-                  style={{
-                    ...s.input,
-                    borderColor: errors.password ? 'var(--color-error)' : 'var(--border-color)',
-                  }}
-                  autoComplete="current-password"
-                  disabled={loading}
-                />
+            {accountStatus === 'pending' ? (
+              // Admin-created account that hasn't activated yet. We hide the
+              // password field entirely so the user can't fail a sign-in
+              // attempt and get the confusing silent redirect.
+              <div style={s.activateCard}>
+                <div style={s.activateHeader}>
+                  <Info size={16} color="var(--color-primary)" style={{ flexShrink: 0, marginTop: 2 }} />
+                  <div>
+                    <p style={s.activateTitle}>Your account isn't activated yet</p>
+                    <p style={s.activateText}>
+                      An administrator created this account for you. Set a
+                      password to activate it and sign in.
+                    </p>
+                  </div>
+                </div>
                 <button
                   type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  style={s.toggleBtn}
-                  tabIndex={-1}
+                  onClick={goToSetPassword}
+                  style={s.submitBtn}
                 >
-                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                  <KeyRound size={18} /> Set Password
                 </button>
               </div>
-              {errors.password && <span style={s.fieldError}>{errors.password}</span>}
-            </div>
+            ) : (
+              <>
+                <div style={s.formGroup}>
+                  <label htmlFor="password" style={s.label}>Password</label>
+                  <div style={s.inputWrap}>
+                    <Lock size={18} color="var(--color-gray-400)" style={s.inputIcon} />
+                    <input
+                      id="password"
+                      type={showPassword ? 'text' : 'password'}
+                      name="password"
+                      value={formData.password}
+                      onChange={handleChange}
+                      onKeyPress={handleKeyPress}
+                      placeholder="Enter your password"
+                      style={{
+                        ...s.input,
+                        borderColor: errors.password ? 'var(--color-error)' : 'var(--border-color)',
+                      }}
+                      autoComplete="current-password"
+                      disabled={loading}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      style={s.toggleBtn}
+                      tabIndex={-1}
+                    >
+                      {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                    </button>
+                  </div>
+                  {errors.password && <span style={s.fieldError}>{errors.password}</span>}
+                </div>
 
-            <div style={s.rememberRow}>
-              <label style={s.checkboxLabel}>
-                <input
-                  type="checkbox"
-                  checked={rememberMe}
-                  onChange={(e) => setRememberMe(e.target.checked)}
-                  style={s.checkbox}
+                <div style={s.rememberRow}>
+                  <label style={s.checkboxLabel}>
+                    <input
+                      type="checkbox"
+                      checked={rememberMe}
+                      onChange={(e) => setRememberMe(e.target.checked)}
+                      style={s.checkbox}
+                      disabled={loading}
+                    />
+                    <span>Remember me</span>
+                  </label>
+                </div>
+
+                <button
+                  type="submit"
                   disabled={loading}
-                />
-                <span>Remember me</span>
-              </label>
-            </div>
-
-            <button
-              type="submit"
-              disabled={loading}
-              style={{
-                ...s.submitBtn,
-                opacity: loading ? 0.7 : 1,
-                cursor: loading ? 'not-allowed' : 'pointer',
-              }}
-            >
-              {loading ? (
-                <><Loader2 size={18} style={{ animation: 'spin 1s linear infinite' }} /> Signing in...</>
-              ) : (
-                <>Sign in <ArrowRight size={18} /></>
-              )}
-            </button>
+                  style={{
+                    ...s.submitBtn,
+                    opacity: loading ? 0.7 : 1,
+                    cursor: loading ? 'not-allowed' : 'pointer',
+                  }}
+                >
+                  {loading ? (
+                    <><Loader2 size={18} style={{ animation: 'spin 1s linear infinite' }} /> Signing in...</>
+                  ) : (
+                    <>Sign in <ArrowRight size={18} /></>
+                  )}
+                </button>
+              </>
+            )}
           </form>
 
+          {/* Public admin signup is intentionally disabled — accounts are
+              provisioned by an existing admin via the Team page. */}
           <div style={s.footer}>
             <p style={s.footerText}>
-              Don't have an account?{' '}
-              <Link to={redirectTo ? `/register?redirect=${encodeURIComponent(redirectTo)}${prefillEmail ? `&email=${encodeURIComponent(prefillEmail)}` : ''}${shareToken ? `&shareToken=${shareToken}` : ''}` : '/register'} style={s.link}>Create one</Link>
+              Need an account? Contact your administrator.
             </p>
           </div>
         </div>
@@ -395,6 +488,32 @@ const s = {
     alignItems: 'center',
     justifyContent: 'center',
     gap: 'var(--space-2)',
+  },
+  activateCard: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 'var(--space-4)',
+    padding: 'var(--space-4)',
+    backgroundColor: 'var(--color-primary-light)',
+    border: '1px solid rgba(99, 102, 241, 0.3)',
+    borderRadius: 'var(--radius-md)',
+  },
+  activateHeader: {
+    display: 'flex',
+    gap: 'var(--space-3)',
+    alignItems: 'flex-start',
+  },
+  activateTitle: {
+    margin: '0 0 var(--space-1) 0',
+    color: 'var(--color-gray-900)',
+    fontSize: '0.9375rem',
+    fontWeight: 600,
+  },
+  activateText: {
+    margin: 0,
+    color: 'var(--color-gray-600)',
+    fontSize: '0.8125rem',
+    lineHeight: 1.5,
   },
   footer: {
     textAlign: 'center',

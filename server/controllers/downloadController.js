@@ -1,6 +1,6 @@
 const Share = require('../models/Share');
 const Document = require('../models/Document');
-const ROLES = require('../constants/roles');
+const { isAccessibleViaShare, getAncestorIds } = require('../utils/folderAccess');
 const fs = require('fs');
 const path = require('path');
 const createNotification = require('../utils/createNotification');
@@ -35,9 +35,22 @@ exports.guestDownload = async (req, res) => {
       return res.status(403).json({ message: '❌ Download limit reached' });
     }
 
-    const file = share.fileIds.find((f) => f._id.toString() === fileId);
+    // Reachability check — the requested file must be either directly listed
+    // in share.fileIds, or live inside a folder that's listed there. This is
+    // what enables folder shares: a single shared folder grants download
+    // access to every descendant file.
+    const shareTargetIds = new Set(share.fileIds.map((f) => f._id.toString()));
+    let file = share.fileIds.find((f) => f._id.toString() === fileId);
     if (!file) {
-      return res.status(404).json({ message: '❌ File not found in share' });
+      const ancestorIds = await getAncestorIds(fileId);
+      const reachable = ancestorIds.some((a) => shareTargetIds.has(a.toString()));
+      if (!reachable) {
+        return res.status(404).json({ message: '❌ File not found in share' });
+      }
+      file = await Document.findById(fileId);
+      if (!file || file.type !== 'file') {
+        return res.status(404).json({ message: '❌ File not found' });
+      }
     }
 
     const filePath = path.join(__dirname, '../uploads', file.filePath);
@@ -132,45 +145,28 @@ exports.guestDownloadBulk = async (req, res) => {
   }
 };
 
-// Download file for authenticated user — scoped by orgId
+// Download file for authenticated user — owner OR active-share recipient.
+// Phase 4: access decision is ownership-based, not role-based. No orgId
+// filter on the lookup — cross-org shares are valid as long as the recipient's
+// email is on an active, non-expired share.
 exports.downloadFile = async (req, res) => {
   try {
     const { fileId } = req.params;
-    const isViewer = req.user.role === ROLES.VIEWER;
 
-    // Viewers look up the document without an orgId filter — the share grant
-    // (validated below) is what authorizes access, and the recipient's User
-    // may live in a different org than the document.
-    // Other roles remain strictly scoped to their own org.
-    const document = isViewer
-      ? await Document.findById(fileId)
-      : await Document.findOne({ _id: fileId, orgId: req.orgId });
+    const document = await Document.findById(fileId);
     if (!document) {
       return res.status(404).json({ message: '❌ Document not found' });
     }
 
-    // Viewers may download only files explicitly shared with their email
-    // through an active, non-expired share. No orgId filter on the share
-    // lookup — the grant is established by the email match.
-    if (isViewer) {
-      const candidates = await Share.find({
-        fileIds: document._id,
-        expiresAt: { $gt: new Date() },
-        isActive: { $ne: false },
-      });
-      const userEmail = req.user.email.toLowerCase();
-      const granted = candidates.some((s) =>
-        s.sharedWithEmails.some((e) => e.toLowerCase() === userEmail)
-      );
-      if (!granted) {
-        return res.status(403).json({ message: 'Access denied: this file is not shared with you' });
-      }
-    }
+    const isOwner = document.uploadedBy.toString() === req.user._id.toString();
+    // Ancestor-aware check: file is downloadable if it OR any ancestor folder
+    // is on an active share for the caller's email. Captures folder shares.
+    const granted = isOwner
+      ? true
+      : await isAccessibleViaShare(document._id, req.user.email);
 
-    // Editors can only download their own files
-    if (req.user.role === ROLES.EDITOR &&
-        document.uploadedBy.toString() !== req.user._id.toString()) {
-      return res.status(403).json({ message: 'Access denied: you can only download your own files' });
+    if (!granted) {
+      return res.status(403).json({ message: 'Access denied: this file is not shared with you' });
     }
 
     if (document.type !== 'file') {

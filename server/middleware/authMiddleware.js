@@ -25,6 +25,11 @@ exports.protect = async (req, res, next) => {
       });
     }
 
+    // Translate legacy roles ('owner' / 'editor' / 'viewer') in-memory so
+    // authorize() and downstream code only ever sees 'admin' / 'user'. The DB
+    // value is untouched — run scripts/migrate-roles.js to normalize it.
+    user.role = ROLES.normalizeRole(user.role);
+
     // Attach user and orgId to request for downstream use
     req.user = user;
     req.orgId = user.orgId;
@@ -43,7 +48,7 @@ exports.protect = async (req, res, next) => {
 };
 
 // Reusable role-based access control middleware
-// Usage: authorize(ROLES.OWNER, ROLES.ADMIN, ROLES.EDITOR)
+// Usage: authorize(ROLES.ADMIN) or authorize(...ROLES.ALL_ROLES)
 exports.authorize = (...allowedRoles) => {
   return (req, res, next) => {
     if (!req.user) {
@@ -61,6 +66,3 @@ exports.authorize = (...allowedRoles) => {
     next();
   };
 };
-
-// Convenience shortcut — kept for backward compatibility in routes
-exports.adminOnly = exports.authorize(ROLES.OWNER, ROLES.ADMIN);

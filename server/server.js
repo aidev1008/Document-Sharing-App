@@ -13,6 +13,7 @@ const inviteRoutes = require('./routes/inviteRoutes');
 const dashboardRoutes = require('./routes/dashboardRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 const allowedRecipientRoutes = require('./routes/allowedRecipientRoutes');
+const userRoutes = require('./routes/userRoutes');
 
 const app = express();
 
@@ -52,6 +53,9 @@ app.use('/api', notificationRoutes);
 
 // Allowed recipient routes
 app.use('/api', allowedRecipientRoutes);
+
+// Admin user-management routes
+app.use('/api', userRoutes);
 
 // Guest routes (public)
 app.use('/api', guestRoutes);

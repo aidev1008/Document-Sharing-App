@@ -2,6 +2,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const Share = require('../models/Share');
 const User = require('../models/User');
+const { expandToFiles } = require('../utils/folderAccess');
 
 // Helper: check if a share is still accessible
 function getShareStatus(share) {
@@ -17,15 +18,20 @@ function getShareStatus(share) {
   return { valid: true };
 }
 
-// Helper: build file list response payload
-function buildFileListResponse(share) {
+// Helper: build file list response payload.
+// Flattens any shared folders to their descendant files via $graphLookup so
+// the recipient sees a downloadable list. Folders themselves are not exposed
+// here (they have no filePath and can't be downloaded by ID).
+async function buildFileListResponse(share) {
   const expirationTime = new Date(share.expiresAt);
   const maxDownloads = share.maxDownloads || 1;
+
+  const fileDocs = await expandToFiles(share.fileIds.map((f) => f._id));
 
   return {
     shareToken: share.token,
     sharedBy: share.createdBy ? share.createdBy.name : 'Unknown',
-    files: share.fileIds.map((file) => ({
+    files: fileDocs.map((file) => ({
       id: file._id,
       name: file.name,
       type: file.type,
@@ -130,7 +136,7 @@ exports.guestAccess = async (req, res) => {
     res.json({
       message: '✅ Share access granted',
       requiresPassword: false,
-      data: buildFileListResponse(share),
+      data: await buildFileListResponse(share),
     });
   } catch (error) {
     res.status(500).json({
@@ -170,7 +176,7 @@ exports.verifyPassword = async (req, res) => {
       // No password set — just return files (shouldn't normally reach here)
       return res.json({
         message: '✅ Share access granted',
-        data: buildFileListResponse(share),
+        data: await buildFileListResponse(share),
       });
     }
 
@@ -181,7 +187,7 @@ exports.verifyPassword = async (req, res) => {
 
     res.json({
       message: '✅ Password verified — access granted',
-      data: buildFileListResponse(share),
+      data: await buildFileListResponse(share),
     });
   } catch (error) {
     res.status(500).json({

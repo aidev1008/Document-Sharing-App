@@ -15,8 +15,8 @@ const InvitationSchema = new mongoose.Schema(
     },
     role: {
       type: String,
-      enum: ['admin', 'editor', 'viewer'],
-      default: 'viewer',
+      enum: ['user', 'admin'],
+      default: 'user',
     },
     token: {
       type: String,

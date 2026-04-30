@@ -11,19 +11,19 @@ const {
 
 const router = express.Router();
 
-// Create share link — owner, admin, editor
-router.post('/share', protect, authorize(...ROLES.WRITE_ROLES), createShare);
+// Phase 5: every authenticated user may share files they own, resend share
+// emails, and delete shares they created. Ownership is enforced inside the
+// controllers.
+router.post('/share', protect, authorize(...ROLES.ALL_ROLES), createShare);
 
-// Send share emails — owner, admin, editor (controller checks creator)
-router.post('/share/:shareId/send-email', protect, authorize(...ROLES.WRITE_ROLES), sendShareEmails);
+router.post('/share/:shareId/send-email', protect, authorize(...ROLES.ALL_ROLES), sendShareEmails);
 
 // Get share info by token (public endpoint — no auth required)
 router.get('/share/:token', getShare);
 
-// Get all shares — all authenticated roles (filtered by role in controller)
+// Get all shares — controller scopes the result set to the caller's createdBy.
 router.get('/shares', protect, authorize(...ROLES.ALL_ROLES), getShares);
 
-// Delete share — owner, admin, editor (controller checks ownership for editors)
-router.delete('/share/:shareId', protect, authorize(...ROLES.WRITE_ROLES), deleteShare);
+router.delete('/share/:shareId', protect, authorize(...ROLES.ALL_ROLES), deleteShare);
 
 module.exports = router;

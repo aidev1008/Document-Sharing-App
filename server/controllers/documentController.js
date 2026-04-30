@@ -1,7 +1,7 @@
 const Document = require('../models/Document');
 const Share = require('../models/Share');
-const ROLES = require('../constants/roles');
 const path = require('path');
+const { isAccessibleViaShare } = require('../utils/folderAccess');
 
 // Upload file
 exports.uploadFile = async (req, res) => {
@@ -91,21 +91,38 @@ exports.createFolder = async (req, res) => {
   }
 };
 
-// Get folder contents — scoped by orgId. Viewers don't navigate folders.
+// Get folder contents.
+// Owner mode: caller owns the folder in their org → list children scoped by orgId.
+// Share mode: the folder (or any ancestor) is in an active share for the caller's
+// email → list children without an orgId scope (cross-org navigation).
 exports.getFolderContents = async (req, res) => {
   try {
-    if (req.user.role === ROLES.VIEWER) {
-      return res.status(403).json({ message: 'Access denied: viewers cannot browse folders' });
-    }
-
     const { folderId } = req.params;
 
-    const folder = await Document.findOne({ _id: folderId, orgId: req.orgId, type: 'folder' });
+    const folder = await Document.findOne({ _id: folderId, type: 'folder' });
     if (!folder) {
       return res.status(404).json({ message: '❌ Folder not found' });
     }
 
-    const contents = await Document.find({ parentFolder: folderId, orgId: req.orgId })
+    const isOwner =
+      folder.orgId.toString() === req.orgId.toString() &&
+      folder.uploadedBy.toString() === req.user._id.toString();
+
+    if (!isOwner) {
+      const granted = await isAccessibleViaShare(folder._id, req.user.email);
+      if (!granted) {
+        return res.status(403).json({ message: 'Access denied: not the owner and not shared with you' });
+      }
+    }
+
+    // For owner navigation, restrict by orgId. For share-based navigation, the
+    // grant flows through the parent chain so children are reachable regardless
+    // of orgId — children of a shared folder ARE the shared content.
+    const filter = isOwner
+      ? { parentFolder: folderId, orgId: req.orgId }
+      : { parentFolder: folderId };
+
+    const contents = await Document.find(filter)
       .populate('uploadedBy', 'name email')
       .sort({ type: 1, name: 1 });
 
@@ -120,66 +137,29 @@ exports.getFolderContents = async (req, res) => {
   }
 };
 
-// Get all root documents — scoped by orgId, enriched with share info
-// Viewers see ONLY files from active shares where their email is a recipient.
-// Other roles see the full root listing of their org.
+// Get caller's root-level documents, enriched with share info.
+// Phase 7: ownership-based — every authenticated user gets their own root listing.
+// "Shared With Me" lives at GET /documents/shared.
 exports.getAllDocuments = async (req, res) => {
   try {
-    const isViewer = req.user.role === ROLES.VIEWER;
-
-    let documents;
-
-    if (isViewer) {
-      // A viewer's access is determined by the share grant, NOT by their own
-      // orgId. The recipient may have signed up in a different org (or been
-      // an existing user in another org) — they should still see anything
-      // explicitly shared with their email.
-      const userEmail = req.user.email.toLowerCase();
-      const escapedEmail = userEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-      const matchingShares = await Share.find({
-        expiresAt: { $gt: new Date() },
-        isActive: { $ne: false },
-        sharedWithEmails: { $regex: `^${escapedEmail}$`, $options: 'i' },
-      });
-
-      const sharedFileIds = [
-        ...new Set(matchingShares.flatMap((s) => s.fileIds.map((id) => id.toString()))),
-      ];
-
-      if (sharedFileIds.length === 0) {
-        return res.json({ message: '✅ Documents retrieved', data: [] });
-      }
-
-      // Viewers see shared files flat (no folder hierarchy), files only.
-      // No orgId filter — the share record itself is the access grant.
-      documents = await Document.find({
-        _id: { $in: sharedFileIds },
-        type: 'file',
-      })
-        .populate('uploadedBy', 'name email')
-        .sort({ name: 1 });
-    } else {
-      documents = await Document.find({ parentFolder: null, orgId: req.orgId })
-        .populate('uploadedBy', 'name email')
-        .sort({ type: 1, name: 1 });
-    }
+    const documents = await Document.find({
+      parentFolder: null,
+      orgId: req.orgId,
+      uploadedBy: req.user._id,
+    })
+      .populate('uploadedBy', 'name email')
+      .sort({ type: 1, name: 1 });
 
     const enrichedDocuments = await Promise.all(
       documents.map(async (doc) => {
-        // Don't leak the full recipient list to viewers
-        const sharedWithEmails = isViewer
-          ? []
-          : await (async () => {
-              const shares = await Share.find({ fileIds: doc._id, orgId: req.orgId });
-              const emails = [];
-              for (const share of shares) {
-                if (new Date(share.expiresAt) > new Date() && !share.used) {
-                  emails.push(...share.sharedWithEmails);
-                }
-              }
-              return [...new Set(emails)];
-            })();
+        const shares = await Share.find({ fileIds: doc._id, orgId: req.orgId });
+        const emails = [];
+        for (const share of shares) {
+          if (new Date(share.expiresAt) > new Date() && !share.used) {
+            emails.push(...share.sharedWithEmails);
+          }
+        }
+        const sharedWithEmails = [...new Set(emails)];
 
         return {
           _id: doc._id,
@@ -222,6 +202,81 @@ exports.getUserDocuments = async (req, res) => {
   }
 };
 
+// Phase 2: Files shared with the caller's email. Cross-org by design — the
+// share grant is established by email match, not org membership.
+exports.getSharedDocuments = async (req, res) => {
+  try {
+    const userEmail = req.user.email.toLowerCase();
+    const escaped = userEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+    const shares = await Share.find({
+      expiresAt: { $gt: new Date() },
+      isActive: { $ne: false },
+      sharedWithEmails: { $regex: `^${escaped}$`, $options: 'i' },
+    }).select('fileIds expiresAt createdBy');
+
+    const fileIds = [
+      ...new Set(shares.flatMap((s) => s.fileIds.map((id) => id.toString()))),
+    ];
+
+    if (fileIds.length === 0) {
+      return res.json({ message: '✅ Shared documents retrieved', count: 0, data: [] });
+    }
+
+    // Return everything reachable: the directly-shared items PLUS every
+    // descendant of any shared folder. The client uses "parent not in this
+    // set" to identify tree roots, so it doesn't need a separate flag.
+    const directlyShared = await Document.find({ _id: { $in: fileIds } });
+    const sharedFolderIds = directlyShared
+      .filter((d) => d.type === 'folder')
+      .map((f) => f._id);
+
+    let descendants = [];
+    if (sharedFolderIds.length > 0) {
+      descendants = await Document.aggregate([
+        { $match: { _id: { $in: sharedFolderIds } } },
+        {
+          $graphLookup: {
+            from: 'documents',
+            startWith: '$_id',
+            connectFromField: '_id',
+            connectToField: 'parentFolder',
+            as: 'descendants',
+            maxDepth: 50,
+          },
+        },
+        { $project: { descendants: 1 } },
+        { $unwind: '$descendants' },
+        { $replaceRoot: { newRoot: '$descendants' } },
+      ]);
+    }
+
+    // Combine + dedupe (a doc directly shared could also be a descendant of
+    // another shared folder)
+    const seen = new Set();
+    const combined = [...directlyShared, ...descendants].filter((d) => {
+      const id = d._id.toString();
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+
+    // Aggregate results aren't Mongoose docs — re-hydrate just for populate.
+    // Cheaper alternative: do a final Document.find on the combined IDs.
+    const documents = await Document.find({ _id: { $in: combined.map((d) => d._id) } })
+      .populate('uploadedBy', 'name email')
+      .sort({ type: 1, name: 1 });
+
+    res.json({
+      message: '✅ Shared documents retrieved',
+      count: documents.length,
+      data: documents,
+    });
+  } catch (error) {
+    res.status(500).json({ message: '❌ Error retrieving shared documents', error: error.message });
+  }
+};
+
 // Delete document or folder — scoped by orgId
 exports.deleteDocument = async (req, res) => {
   try {
@@ -233,9 +288,9 @@ exports.deleteDocument = async (req, res) => {
       return res.status(404).json({ message: '❌ Document not found' });
     }
 
-    // Editors can only delete their own documents
-    if (req.user.role === ROLES.EDITOR &&
-        document.uploadedBy.toString() !== req.user._id.toString()) {
+    // Phase 4: ownership-based access control. Only the uploader may delete.
+    // Admin no longer has org-wide delete authority — file owner has full control.
+    if (document.uploadedBy.toString() !== req.user._id.toString()) {
       return res.status(403).json({ message: 'Access denied: you can only delete your own files' });
     }
 

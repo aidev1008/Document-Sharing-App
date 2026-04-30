@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { allowedRecipientService } from '../services/api';
+import { cleanMessage } from '../utils/cleanMessage';
 import {
   ShieldCheck, Plus, Trash2, Globe, Mail, AlertCircle,
   CheckCircle2, X, Loader2, ShieldAlert, Search,
@@ -16,7 +17,7 @@ const AllowedRecipients = () => {
   const [search, setSearch] = useState('');
 
   const user = JSON.parse(localStorage.getItem('user') || 'null');
-  const isAllowed = ['owner', 'admin'].includes(user?.role);
+  const isAllowed = user?.role === 'admin';
 
   useEffect(() => {
     if (isAllowed) fetchEntries();
@@ -59,7 +60,7 @@ const AllowedRecipients = () => {
       setSuccess(`${type === 'domain' ? 'Domain' : 'Email'} added successfully`);
       setTimeout(() => setSuccess(''), 3000);
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to add entry');
+      setError(cleanMessage(err.response?.data?.message) || 'Failed to add entry');
     } finally {
       setAdding(false);
     }

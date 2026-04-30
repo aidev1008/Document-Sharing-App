@@ -3,6 +3,7 @@ const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const User = require('../models/User');
 const Organization = require('../models/Organization');
+const ROLES = require('../constants/roles');
 
 const generateToken = (userId) => {
   return jwt.sign({ id: userId }, process.env.JWT_SECRET, {
@@ -10,7 +11,8 @@ const generateToken = (userId) => {
   });
 };
 
-// Register new user — creates a new organization and assigns user as owner
+// Register new user — creates a new organization and assigns user as admin
+// (Phase 6: 'owner' role retired; org creators get 'admin').
 exports.register = async (req, res) => {
   try {
     const { name, email, password, organizationName } = req.body;
@@ -48,7 +50,7 @@ exports.register = async (req, res) => {
         name,
         email: email.toLowerCase(),
         password: hashedPassword,
-        role: 'owner',
+        role: 'admin',
         orgId: orgIdGen,
       }),
     ]);
@@ -75,7 +77,10 @@ exports.register = async (req, res) => {
   }
 };
 
-// Check if a user exists by email (public endpoint)
+// Check if a user exists by email (public endpoint).
+// Also reports whether the account is admin-created and still awaiting first-
+// login activation, so the Login page can switch to a "Set Password" CTA
+// proactively instead of waiting for a failed sign-in.
 exports.checkUser = async (req, res) => {
   try {
     const { email } = req.body;
@@ -83,7 +88,10 @@ exports.checkUser = async (req, res) => {
       return res.status(400).json({ message: '❌ Email is required' });
     }
     const user = await User.findOne({ email: email.toLowerCase() });
-    res.json({ exists: !!user });
+    res.json({
+      exists: !!user,
+      requiresPasswordSetup: !!user && !user.isPasswordSet,
+    });
   } catch (error) {
     res.status(500).json({ message: '❌ Check failed', error: error.message });
   }
@@ -124,12 +132,12 @@ exports.guestRegister = async (req, res) => {
 
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    // Create user as viewer in the share's organization
+    // Create user in the share's organization (Phase 6: simple 'user' role).
     const user = await User.create({
       name,
       email: normalizedEmail,
       password: hashedPassword,
-      role: 'viewer',
+      role: 'user',
       orgId: share.orgId,
     });
 
@@ -153,6 +161,55 @@ exports.guestRegister = async (req, res) => {
   }
 };
 
+// Set the initial password for an admin-created (status='pending') account.
+// Only succeeds when isPasswordSet is still false — this prevents an attacker
+// from using this endpoint to overwrite a real user's password.
+exports.setPassword = async (req, res) => {
+  try {
+    const { email, password } = req.body;
+
+    if (!email || !password) {
+      return res.status(400).json({ message: '❌ Please provide email and password' });
+    }
+    if (password.length < 6) {
+      return res.status(400).json({ message: '❌ Password must be at least 6 characters' });
+    }
+
+    const user = await User.findOne({ email: String(email).toLowerCase() });
+    if (!user) {
+      return res.status(404).json({ message: '❌ Account not found' });
+    }
+    if (user.isPasswordSet) {
+      return res.status(400).json({
+        message: '❌ Password is already set for this account. Please log in.',
+      });
+    }
+
+    user.password = await bcrypt.hash(password, 10);
+    user.isPasswordSet = true;
+    user.status = 'active';
+    await user.save();
+
+    const org = await Organization.findById(user.orgId);
+    const token = generateToken(user._id);
+
+    res.json({
+      message: '✅ Password set — your account is now active',
+      token,
+      user: {
+        id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        orgId: user.orgId,
+        organizationName: org ? org.name : null,
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ message: '❌ Failed to set password', error: err.message });
+  }
+};
+
 // Login user
 exports.login = async (req, res) => {
   try {
@@ -170,6 +227,18 @@ exports.login = async (req, res) => {
     if (!user) {
       return res.status(401).json({
         message: '❌ Invalid credentials',
+      });
+    }
+
+    // Admin-created accounts arrive here without a password set. Tell the
+    // client to redirect to the Set Password flow instead of returning 401,
+    // which would be misleading. We deliberately return 200 so the existing
+    // 401 interceptor on the frontend doesn't blow away the user's input.
+    if (!user.isPasswordSet || !user.password) {
+      return res.json({
+        message: '🔐 Please set your password to activate your account',
+        requiresPasswordSetup: true,
+        email: user.email,
       });
     }
 
@@ -192,7 +261,8 @@ exports.login = async (req, res) => {
         id: user._id,
         name: user.name,
         email: user.email,
-        role: user.role,
+        // Normalize legacy roles so the client always caches 'admin' / 'user'.
+        role: ROLES.normalizeRole(user.role),
         orgId: user.orgId,
         organizationName: org ? org.name : null,
       },

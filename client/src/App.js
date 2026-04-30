@@ -12,6 +12,24 @@ import GuestAccess from './pages/GuestAccess';
 import InviteTeam from './pages/InviteTeam';
 import AcceptInvite from './pages/AcceptInvite';
 import AllowedRecipients from './pages/AllowedRecipients';
+import SetPassword from './pages/SetPassword';
+
+// Backward-compat shim: users who were logged in before the role collapse
+// have a legacy role string ('owner' / 'editor' / 'viewer') cached in
+// localStorage. Normalize it once at module load so role-gated UI (admin
+// links, etc.) renders correctly without forcing a re-login.
+(() => {
+  try {
+    const raw = localStorage.getItem('user');
+    if (!raw) return;
+    const u = JSON.parse(raw);
+    const map = { owner: 'admin', editor: 'user', viewer: 'user' };
+    if (u && map[u.role]) {
+      u.role = map[u.role];
+      localStorage.setItem('user', JSON.stringify(u));
+    }
+  } catch { /* ignore */ }
+})();
 
 function App() {
   return (
@@ -29,10 +47,11 @@ function App() {
             </ProtectedRoute>
           }
         />
+        {/* Phase 5: every authenticated user can upload & share own files. */}
         <Route
           path="/upload"
           element={
-            <ProtectedRoute allowedRoles={['owner', 'admin', 'editor']}>
+            <ProtectedRoute>
               <Upload />
             </ProtectedRoute>
           }
@@ -40,7 +59,7 @@ function App() {
         <Route
           path="/shares"
           element={
-            <ProtectedRoute allowedRoles={['owner', 'admin', 'editor']}>
+            <ProtectedRoute>
               <Shares />
             </ProtectedRoute>
           }
@@ -50,7 +69,7 @@ function App() {
         <Route
           path="/team"
           element={
-            <ProtectedRoute allowedRoles={['owner', 'admin']}>
+            <ProtectedRoute allowedRoles={['admin']}>
               <InviteTeam />
             </ProtectedRoute>
           }
@@ -58,12 +77,13 @@ function App() {
         <Route
           path="/settings/recipients"
           element={
-            <ProtectedRoute allowedRoles={['owner', 'admin']}>
+            <ProtectedRoute allowedRoles={['admin']}>
               <AllowedRecipients />
             </ProtectedRoute>
           }
         />
         <Route path="/accept-invite/:token" element={<AcceptInvite />} />
+        <Route path="/set-password" element={<SetPassword />} />
         <Route path="/guest-access/:token" element={<GuestAccess />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

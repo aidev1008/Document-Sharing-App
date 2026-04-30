@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { documentService, shareService } from '../services/api';
 import { copyToClipboard } from '../utils/clipboard';
+import { cleanMessage } from '../utils/cleanMessage';
 import {
   Share2, Mail, Plus, X, Link2, Copy, Check, Send, Trash2,
-  AlertCircle, CheckCircle2, ShieldAlert, Clock, Download, Loader2,
-  FileText,
+  AlertCircle, CheckCircle2, Clock, Download, Loader2,
+  FileText, Folder, ChevronRight, ChevronDown,
 } from 'lucide-react';
 
 const Shares = () => {
@@ -23,20 +24,60 @@ const Shares = () => {
   const [emailModalShareId, setEmailModalShareId] = useState(null);
   const [modalEmailInput, setModalEmailInput] = useState('');
   const [modalSending, setModalSending] = useState(false);
+  const [pickerExpanded, setPickerExpanded] = useState({}); // { folderId: true } for tree picker
 
   const user = JSON.parse(localStorage.getItem('user') || 'null');
-  const canWrite = ['owner', 'admin', 'editor'].includes(user?.role);
+
+  // Tree index for the picker. Same shape as Documents.js: docs whose parent
+  // isn't in the result set are tree roots; others are children of their parent.
+  const { childrenByParent, rootDocs } = useMemo(() => {
+    const docIds = new Set(documents.map((d) => String(d._id)));
+    const map = new Map();
+    const roots = [];
+    for (const d of documents) {
+      const parentKey = d.parentFolder ? String(d.parentFolder) : null;
+      if (parentKey && docIds.has(parentKey)) {
+        if (!map.has(parentKey)) map.set(parentKey, []);
+        map.get(parentKey).push(d);
+      } else {
+        roots.push(d);
+      }
+    }
+    const sortFn = (a, b) => {
+      if (a.type !== b.type) return a.type === 'folder' ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    };
+    roots.sort(sortFn);
+    map.forEach((arr) => arr.sort(sortFn));
+    return { childrenByParent: map, rootDocs: roots };
+  }, [documents]);
+
+  const togglePickerFolder = (folderId) => {
+    setPickerExpanded((prev) => {
+      const next = { ...prev };
+      if (next[folderId]) delete next[folderId];
+      else next[folderId] = true;
+      return next;
+    });
+  };
 
   useEffect(() => {
-    if (canWrite) { fetchDocuments(); fetchShares(); }
-  }, [canWrite]);
+    fetchDocuments();
+    fetchShares();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const fetchDocuments = async () => {
     try {
-      const response = await documentService.getDocuments();
-      const files = (Array.isArray(response.data) ? response.data : response.data?.data || [])
-        .filter(doc => doc.type === 'file').sort((a, b) => a.name.localeCompare(b.name));
-      setDocuments(files);
+      const response = await documentService.getMyDocuments();
+      // Both files AND folders are shareable. Sharing a folder grants the
+      // recipient access to its current and future descendants.
+      const items = (Array.isArray(response.data) ? response.data : response.data?.data || [])
+        .sort((a, b) => {
+          if (a.type !== b.type) return a.type === 'folder' ? -1 : 1;
+          return a.name.localeCompare(b.name);
+        });
+      setDocuments(items);
     } catch (err) { setError('Failed to load documents'); }
   };
 
@@ -57,6 +98,10 @@ const Shares = () => {
     const trimmed = emailInput.trim().toLowerCase();
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(trimmed)) { setError('Invalid email format'); return; }
+    if (trimmed === user?.email?.toLowerCase()) {
+      setError('You cannot share a file with yourself.');
+      return;
+    }
     if (emails.includes(trimmed)) { setError('Email already added'); return; }
     setEmails([...emails, trimmed]);
     setEmailInput('');
@@ -68,7 +113,7 @@ const Shares = () => {
   const handleEmailKeyPress = (e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddEmail(); } };
 
   const handleCreateShare = async () => {
-    if (selectedFiles.length === 0) { setError('Please select at least one file'); return; }
+    if (selectedFiles.length === 0) { setError('Please select at least one file or folder'); return; }
 
     // Auto-add email from input field if user forgot to click "+ Add"
     let finalEmails = [...emails];
@@ -76,11 +121,22 @@ const Shares = () => {
     if (pendingEmail) {
       const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
       if (!emailRegex.test(pendingEmail)) { setError('Invalid email format in input field'); return; }
+      if (pendingEmail === user?.email?.toLowerCase()) {
+        setError('You cannot share a file with yourself.');
+        return;
+      }
       if (!finalEmails.includes(pendingEmail)) {
         finalEmails.push(pendingEmail);
         setEmails(finalEmails);
         setEmailInput('');
       }
+    }
+
+    // Final guard — covers the case where the user's email landed in the
+    // tag list through some other path (e.g., autofill, paste).
+    if (finalEmails.some((e) => e === user?.email?.toLowerCase())) {
+      setError('You cannot share a file with yourself.');
+      return;
     }
 
     if (finalEmails.length === 0) { setError('Please add at least one recipient email'); return; }
@@ -101,7 +157,7 @@ const Shares = () => {
       setEmailInput('');
       setEmails([]);
       setTimeout(() => fetchShares(), 500);
-    } catch (err) { setError(err.response?.data?.message || 'Failed to create share link'); }
+    } catch (err) { setError(cleanMessage(err.response?.data?.message) || 'Failed to create share link'); }
     finally { setLoading(false); }
   };
 
@@ -162,23 +218,13 @@ const Shares = () => {
       setEmailModalShareId(null);
       setModalEmailInput('');
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to send emails');
+      setError(cleanMessage(err.response?.data?.message) || 'Failed to send emails');
     } finally {
       setModalSending(false);
     }
   };
 
-  if (!canWrite) {
-    return (
-      <div style={s.page}>
-        <div style={s.empty}>
-          <ShieldAlert size={48} color="var(--color-gray-300)" />
-          <h2 style={s.emptyTitle}>Access Restricted</h2>
-          <p style={s.emptyText}>You do not have permission to create share links.</p>
-        </div>
-      </div>
-    );
-  }
+  // Phase 5: every authenticated user may share files they own.
 
   return (
     <div style={s.page}>
@@ -205,46 +251,46 @@ const Shares = () => {
       )}
 
       <div style={s.card}>
-        {/* File Selection */}
+        {/* File / Folder Selection */}
         <div style={s.section}>
           <label style={s.label}>
             <FileText size={16} color="var(--color-gray-500)" />
-            Select Files
+            Select Files or Folders
           </label>
+          <p style={s.hint}>
+            Sharing a folder grants the recipient access to all files and
+            subfolders inside it (now and in the future).
+          </p>
           <div style={{
             ...s.fileList,
             ...(selectedFiles.length === 0 && emails.length > 0
               ? { borderColor: 'var(--color-warning)', boxShadow: '0 0 0 2px var(--color-warning-light)' }
               : {}),
           }}>
-            {documents.length === 0 ? (
-              <p style={s.emptyList}>No files available</p>
+            {rootDocs.length === 0 ? (
+              <p style={s.emptyList}>No files or folders available</p>
             ) : (
-              documents.map(file => (
-                <label
-                  key={file._id}
-                  style={{
-                    ...s.fileOption,
-                    backgroundColor: selectedFiles.includes(file._id) ? 'var(--color-primary-light)' : 'transparent',
-                    borderColor: selectedFiles.includes(file._id) ? 'var(--color-primary)' : 'transparent',
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={selectedFiles.includes(file._id)}
-                    onChange={() => handleFileSelect(file._id)}
-                    style={s.checkbox}
-                  />
-                  <span style={s.fileOptionName}>{file.name}</span>
-                  <span style={s.fileOptionSize}>
-                    {file.size ? `${(file.size / 1024).toFixed(1)} KB` : ''}
-                  </span>
-                </label>
+              rootDocs.map((item) => (
+                <PickerRow
+                  key={item._id}
+                  item={item}
+                  depth={0}
+                  expanded={pickerExpanded}
+                  onToggle={togglePickerFolder}
+                  childrenByParent={childrenByParent}
+                  selected={selectedFiles}
+                  onSelect={handleFileSelect}
+                />
               ))
             )}
           </div>
           {selectedFiles.length > 0 && (
-            <p style={s.selectedCount}>{selectedFiles.length} file(s) selected</p>
+            <p style={s.selectedCount}>
+              {selectedFiles.length} item(s) selected
+              {selectedFiles.some((id) => documents.find((d) => d._id === id)?.type === 'folder')
+                ? ' — folders share all their contents'
+                : ''}
+            </p>
           )}
         </div>
 
@@ -481,6 +527,82 @@ const Shares = () => {
   );
 };
 
+// Recursive tree row for the share picker. Each folder has a chevron toggle;
+// each item (file or folder) has a checkbox. Selecting a folder shares its
+// entire contents — the backend grants access via the parent-chain check.
+const PickerRow = ({ item, depth, expanded, onToggle, childrenByParent, selected, onSelect }) => {
+  const isFolder = item.type === 'folder';
+  const isExp = !!expanded[item._id];
+  const isSelected = selected.includes(item._id);
+  const children = isFolder ? (childrenByParent.get(String(item._id)) || []) : [];
+
+  return (
+    <>
+      <label
+        style={{
+          ...s.fileOption,
+          paddingLeft: `calc(var(--space-3) + ${depth} * var(--space-5))`,
+          backgroundColor: isSelected ? 'var(--color-primary-light)' : 'transparent',
+          borderColor: isSelected ? 'var(--color-primary)' : 'transparent',
+        }}
+      >
+        {isFolder ? (
+          <button
+            type="button"
+            onClick={(e) => { e.preventDefault(); e.stopPropagation(); onToggle(item._id); }}
+            style={s.pickerExpandBtn}
+            title={isExp ? 'Collapse' : 'Expand'}
+            aria-expanded={isExp}
+          >
+            {isExp ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          </button>
+        ) : (
+          <span style={s.pickerExpandSpacer} />
+        )}
+        <input
+          type="checkbox"
+          checked={isSelected}
+          onChange={() => onSelect(item._id)}
+          style={s.checkbox}
+        />
+        {isFolder
+          ? <Folder size={16} color="var(--color-primary)" />
+          : <FileText size={16} color="var(--color-gray-500)" />}
+        <span style={s.fileOptionName}>{item.name}</span>
+        <span style={s.fileOptionSize}>
+          {isFolder
+            ? `${children.length} item${children.length === 1 ? '' : 's'}`
+            : (item.fileSize ? `${(item.fileSize / 1024).toFixed(1)} KB` : '')}
+        </span>
+      </label>
+      {isFolder && isExp && children.map((child) => (
+        <PickerRow
+          key={child._id}
+          item={child}
+          depth={depth + 1}
+          expanded={expanded}
+          onToggle={onToggle}
+          childrenByParent={childrenByParent}
+          selected={selected}
+          onSelect={onSelect}
+        />
+      ))}
+      {isFolder && isExp && children.length === 0 && (
+        <p
+          style={{
+            ...s.emptyList,
+            paddingLeft: `calc(var(--space-3) + ${depth + 1} * var(--space-5))`,
+            margin: 'var(--space-1) 0',
+            textAlign: 'left',
+          }}
+        >
+          (empty folder)
+        </p>
+      )}
+    </>
+  );
+};
+
 const s = {
   page: {
     maxWidth: 'var(--max-width-narrow)',
@@ -522,6 +644,7 @@ const s = {
     maxHeight: 220, overflowY: 'auto', padding: 'var(--space-2)',
   },
   emptyList: { color: 'var(--color-gray-400)', margin: 'var(--space-3)', textAlign: 'center', fontSize: '0.875rem' },
+  hint: { margin: '0 0 var(--space-2)', color: 'var(--color-gray-500)', fontSize: '0.8125rem' },
   fileOption: {
     display: 'flex', alignItems: 'center', gap: 'var(--space-3)',
     padding: 'var(--space-2) var(--space-3)', borderRadius: 'var(--radius-sm)',
@@ -530,6 +653,14 @@ const s = {
   },
   checkbox: { width: 16, height: 16, accentColor: 'var(--color-primary)', cursor: 'pointer', flexShrink: 0 },
   fileOptionName: { flex: 1, fontSize: '0.875rem', color: 'var(--color-gray-800)' },
+  pickerExpandBtn: {
+    width: 20, height: 20, padding: 0,
+    background: 'none', border: 'none',
+    color: 'var(--color-gray-500)', cursor: 'pointer',
+    display: 'flex', alignItems: 'center', justifyContent: 'center',
+    borderRadius: 'var(--radius-sm)', flexShrink: 0,
+  },
+  pickerExpandSpacer: { width: 20, height: 20, flexShrink: 0 },
   fileOptionSize: { fontSize: '0.75rem', color: 'var(--color-gray-400)', flexShrink: 0 },
   selectedCount: { margin: 'var(--space-2) 0 0', color: 'var(--color-primary)', fontSize: '0.8125rem', fontWeight: 500 },
   emailRow: { display: 'flex', gap: 'var(--space-2)', marginBottom: 'var(--space-3)' },

@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { inviteService } from '../services/api';
+import { inviteService, userService } from '../services/api';
 import { copyToClipboard } from '../utils/clipboard';
+import { cleanMessage } from '../utils/cleanMessage';
 import {
   Users, Mail, Send, Copy, X, ShieldAlert, UserPlus,
   CheckCircle2, AlertCircle, Clock, Loader2, UserCheck, Info,
-  FileText, FileBox,
+  FileText, FileBox, User as UserIcon,
 } from 'lucide-react';
 
 // Feature flag: invite UI is hidden in the simplified product.
@@ -13,16 +14,43 @@ const SHOW_INVITE_UI = false;
 
 const InviteTeam = () => {
   const [email, setEmail] = useState('');
-  const [role, setRole] = useState('viewer');
+  const [role, setRole] = useState('user');
   const [invitations, setInvitations] = useState([]);
   const [members, setMembers] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
+  // Admin "Create User" form state — direct provisioning, no token / email link.
+  const [newUserName, setNewUserName] = useState('');
+  const [newUserEmail, setNewUserEmail] = useState('');
+  const [creatingUser, setCreatingUser] = useState(false);
+
+  const handleCreateUser = async (e) => {
+    e.preventDefault();
+    setError(''); setSuccess('');
+    const name = newUserName.trim();
+    const emailVal = newUserEmail.trim().toLowerCase();
+    if (!name || !emailVal) { setError('Please provide both a name and an email.'); return; }
+    setCreatingUser(true);
+    try {
+      const response = await userService.createUser(name, emailVal);
+      const data = response.data?.data || response.data;
+      setSuccess(
+        `${data.name} (${data.email}) was added. They can sign in with this email and will be prompted to set a password on first login.`
+      );
+      setNewUserName(''); setNewUserEmail('');
+      fetchMembers();
+    } catch (err) {
+      setError(cleanMessage(err.response?.data?.message) || 'Failed to create user');
+    } finally {
+      setCreatingUser(false);
+    }
+  };
+
   const user = JSON.parse(localStorage.getItem('user') || 'null');
-  const isAllowed = user?.role === 'owner' || user?.role === 'admin';
-  const isOwner = user?.role === 'owner';
+  const isAllowed = user?.role === 'admin';
+  const isOwner = user?.role === 'admin';
 
   useEffect(() => {
     if (isAllowed) {
@@ -56,10 +84,10 @@ const InviteTeam = () => {
       const response = await inviteService.createInvite({ email: email.trim(), role });
       const data = response.data.data || response.data;
       setSuccess(`Invitation sent to ${data.email} as ${data.role}`);
-      setEmail(''); setRole('viewer');
+      setEmail(''); setRole('user');
       fetchInvitations();
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to send invitation');
+      setError(cleanMessage(err.response?.data?.message) || 'Failed to send invitation');
     } finally { setLoading(false); }
   };
 
@@ -99,8 +127,7 @@ const InviteTeam = () => {
 
   const roleColors = {
     admin: { bg: '#EDE9FE', color: '#7C3AED' },
-    editor: { bg: '#DBEAFE', color: '#2563EB' },
-    viewer: { bg: 'var(--color-gray-100)', color: 'var(--color-gray-600)' },
+    user: { bg: 'var(--color-gray-100)', color: 'var(--color-gray-600)' },
     owner: { bg: 'var(--color-warning-light)', color: 'var(--color-warning-dark)' },
   };
 
@@ -129,6 +156,59 @@ const InviteTeam = () => {
           <button onClick={() => setSuccess('')} style={s.alertClose}><X size={16} /></button>
         </div>
       )}
+
+      {/* Admin: Create User — direct provisioning. The new user signs in with
+          this email and is redirected to /set-password on first login. */}
+      <div style={s.card}>
+        <div style={s.cardHeader}>
+          <UserPlus size={18} color="var(--color-gray-600)" />
+          <h3 style={s.cardTitle}>Add a member</h3>
+        </div>
+        <form onSubmit={handleCreateUser} style={s.form}>
+          <div style={s.inputGroup}>
+            <UserIcon size={18} color="var(--color-gray-400)" style={s.inputIcon} />
+            <input
+              type="text"
+              value={newUserName}
+              onChange={(e) => setNewUserName(e.target.value)}
+              placeholder="Full name"
+              style={s.input}
+              disabled={creatingUser}
+            />
+          </div>
+          <div style={s.inputGroup}>
+            <Mail size={18} color="var(--color-gray-400)" style={s.inputIcon} />
+            <input
+              type="email"
+              value={newUserEmail}
+              onChange={(e) => setNewUserEmail(e.target.value)}
+              placeholder="colleague@example.com"
+              style={s.input}
+              disabled={creatingUser}
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={creatingUser}
+            style={{
+              ...s.inviteBtn,
+              opacity: creatingUser ? 0.6 : 1,
+              cursor: creatingUser ? 'not-allowed' : 'pointer',
+            }}
+          >
+            {creatingUser
+              ? <><Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} /> Creating...</>
+              : <><UserPlus size={16} /> Create User</>}
+          </button>
+        </form>
+        <div style={s.roleInfo}>
+          <Info size={16} color="var(--color-primary)" style={{ flexShrink: 0, marginTop: 2 }} />
+          <p style={{ margin: 0, color: 'var(--color-gray-600)', fontSize: '0.8125rem', lineHeight: 1.5 }}>
+            New users join your organization with the <strong>user</strong> role. They sign in with their
+            email and set their own password on first login. Share the login URL with them out of band.
+          </p>
+        </div>
+      </div>
 
       {/* Invite Form (hidden in simplified product) */}
       {SHOW_INVITE_UI && (isOwner ? (
@@ -194,7 +274,7 @@ const InviteTeam = () => {
           <div style={s.list}>
             {pendingInvites.map((inv) => {
               const daysLeft = Math.max(0, Math.ceil((new Date(inv.expiresAt) - new Date()) / (1000 * 60 * 60 * 24)));
-              const rc = roleColors[inv.role] || roleColors.viewer;
+              const rc = roleColors[inv.role] || roleColors.user;
               return (
                 <div key={inv._id} style={s.listItem}>
                   <div style={s.avatar}>{inv.email.charAt(0).toUpperCase()}</div>
@@ -232,9 +312,9 @@ const InviteTeam = () => {
           </h3>
           <div style={s.list}>
             {members.map((member) => {
-              const rc = roleColors[member.role] || roleColors.viewer;
+              const rc = roleColors[member.role] || roleColors.user;
               const docs = member.sharedDocuments || [];
-              const isOwnerRow = member.role === 'owner';
+              const isOwnerRow = member.role === 'admin';
               return (
                 <div key={member._id} style={s.memberCard}>
                   <div style={s.memberHeader}>

@@ -18,9 +18,9 @@ exports.createInvite = async (req, res) => {
       return res.status(400).json({ message: '❌ Please provide an email' });
     }
 
-    const allowedRoles = ['admin', 'editor', 'viewer'];
+    const allowedRoles = ['admin', 'user'];
     if (role && !allowedRoles.includes(role)) {
-      return res.status(400).json({ message: '❌ Invalid role. Allowed: admin, editor, viewer' });
+      return res.status(400).json({ message: '❌ Invalid role. Allowed: admin, user' });
     }
 
     // Check if user already exists in this org
@@ -45,7 +45,7 @@ exports.createInvite = async (req, res) => {
     const invitation = await Invitation.create({
       email: email.toLowerCase(),
       orgId: req.orgId,
-      role: role || 'viewer',
+      role: role || 'user',
       token,
       invitedBy: req.user._id,
       expiresAt,
@@ -59,7 +59,7 @@ exports.createInvite = async (req, res) => {
       await sendShareEmail(
         email,
         inviteLink,
-        [`You've been invited to join "${org.name}" as ${role || 'viewer'}`],
+        [`You've been invited to join "${org.name}" as ${role || 'user'}`],
         expiresAt
       );
     } catch (emailErr) {

@@ -1,69 +1,107 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { documentService } from '../services/api';
+import { cleanMessage } from '../utils/cleanMessage';
 import {
   FileText, Folder, FolderPlus, Upload, Download, Trash2,
-  ChevronRight, Home, X, Loader2, FolderOpen, AlertCircle,
+  ChevronRight, ChevronDown, X, Loader2, FolderOpen, AlertCircle,
   CheckCircle2, File, Image, Film, Music, FileArchive, FileSpreadsheet,
 } from 'lucide-react';
 
 const Documents = () => {
-  const [documents, setDocuments] = useState([]);
+  const [activeTab, setActiveTab] = useState('my'); // 'my' | 'shared'
+  const [documents, setDocuments] = useState([]); // flat list of every reachable doc
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [currentFolder, setCurrentFolder] = useState(null);
-  const [breadcrumbs, setBreadcrumbs] = useState([]);
+  const [expanded, setExpanded] = useState({}); // { folderId: true } — which folders are open in the tree
   const [showFolderModal, setShowFolderModal] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [creatingFolder, setCreatingFolder] = useState(false);
+  const [createInFolderId, setCreateInFolderId] = useState(null); // null = create at root
+  const [createInFolderName, setCreateInFolderName] = useState('');
   const [uploading, setUploading] = useState(false);
   const [uploadSuccess, setUploadSuccess] = useState('');
-  const user = JSON.parse(localStorage.getItem('user') || 'null');
-  const canWrite = ['owner', 'admin', 'editor'].includes(user?.role);
-  const isViewer = user?.role === 'viewer';
+  const isSharedTab = activeTab === 'shared';
 
   const MAX_FILE_SIZE = 20 * 1024 * 1024;
 
   useEffect(() => {
     fetchDocuments();
-  }, [currentFolder]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab]);
 
   const fetchDocuments = async () => {
     setLoading(true);
     setError('');
     try {
-      let response;
-      if (currentFolder) {
-        response = await documentService.getFolderContents(currentFolder);
-      } else {
-        response = await documentService.getDocuments();
-      }
+      // Both endpoints return a flat list. The tree is built client-side from
+      // parentFolder references — no per-folder API call per expand.
+      const response = isSharedTab
+        ? await documentService.getSharedDocuments()
+        : await documentService.getMyDocuments();
       const docs = (Array.isArray(response.data) ? response.data : response.data?.data) || [];
-      const sorted = docs.sort((a, b) => {
-        if (a.type !== b.type) return a.type === 'folder' ? -1 : 1;
-        return a.name.localeCompare(b.name);
-      });
-      setDocuments(sorted);
+      setDocuments(docs);
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to load documents');
+      setError(cleanMessage(err.response?.data?.message) || 'Failed to load documents');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleFolderClick = (folderId, folderName) => {
-    setCurrentFolder(folderId);
-    setBreadcrumbs([...breadcrumbs, { id: folderId, name: folderName }]);
+  // Index documents by parentFolder for O(1) child lookups during tree render.
+  // Tree roots are docs whose parent isn't in the result set (handles My Files,
+  // where roots have parentFolder=null, and Shared, where a recipient may be
+  // shared a non-root folder whose parent isn't visible to them).
+  const { childrenByParent, rootDocs } = useMemo(() => {
+    const docIds = new Set(documents.map((d) => String(d._id)));
+    const map = new Map();
+    const roots = [];
+    for (const d of documents) {
+      const parentKey = d.parentFolder ? String(d.parentFolder) : null;
+      if (parentKey && docIds.has(parentKey)) {
+        if (!map.has(parentKey)) map.set(parentKey, []);
+        map.get(parentKey).push(d);
+      } else {
+        roots.push(d);
+      }
+    }
+    const sortFn = (a, b) => {
+      if (a.type !== b.type) return a.type === 'folder' ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    };
+    roots.sort(sortFn);
+    map.forEach((arr) => arr.sort(sortFn));
+    return { childrenByParent: map, rootDocs: roots };
+  }, [documents]);
+
+  const handleTabChange = (tab) => {
+    if (tab === activeTab) return;
+    setExpanded({});
+    setError('');
+    setUploadSuccess('');
+    setActiveTab(tab);
   };
 
-  const handleBreadcrumbClick = (index) => {
-    if (index === -1) {
-      setCurrentFolder(null);
-      setBreadcrumbs([]);
-    } else {
-      const folder = breadcrumbs[index];
-      setCurrentFolder(folder.id);
-      setBreadcrumbs(breadcrumbs.slice(0, index + 1));
-    }
+  const handleToggle = (folderId) => {
+    setExpanded((prev) => {
+      const next = { ...prev };
+      if (next[folderId]) delete next[folderId];
+      else next[folderId] = true;
+      return next;
+    });
+  };
+
+  const openCreateFolder = (parentId, parentName) => {
+    setCreateInFolderId(parentId);
+    setCreateInFolderName(parentName || '');
+    setNewFolderName('');
+    setShowFolderModal(true);
+  };
+
+  const closeCreateFolder = () => {
+    setShowFolderModal(false);
+    setNewFolderName('');
+    setCreateInFolderId(null);
+    setCreateInFolderName('');
   };
 
   const handleCreateFolder = async (e) => {
@@ -71,12 +109,18 @@ const Documents = () => {
     if (!newFolderName.trim()) return;
     setCreatingFolder(true);
     try {
-      await documentService.createFolder({ name: newFolderName, parentFolderId: currentFolder });
-      setNewFolderName('');
-      setShowFolderModal(false);
+      await documentService.createFolder({
+        name: newFolderName,
+        parentFolderId: createInFolderId,
+      });
+      // Auto-expand the parent so the new subfolder is immediately visible.
+      if (createInFolderId) {
+        setExpanded((prev) => ({ ...prev, [createInFolderId]: true }));
+      }
+      closeCreateFolder();
       fetchDocuments();
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to create folder');
+      setError(cleanMessage(err.response?.data?.message) || 'Failed to create folder');
     } finally {
       setCreatingFolder(false);
     }
@@ -88,7 +132,7 @@ const Documents = () => {
       await documentService.deleteDocument(docId);
       fetchDocuments();
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to delete document');
+      setError(cleanMessage(err.response?.data?.message) || 'Failed to delete document');
     }
   };
 
@@ -104,10 +148,12 @@ const Documents = () => {
       document.body.removeChild(link);
       window.URL.revokeObjectURL(blobUrl);
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to download document');
+      setError(cleanMessage(err.response?.data?.message) || 'Failed to download document');
     }
   };
 
+  // Top-level Upload puts files at root. To upload into a specific folder,
+  // use the dedicated /upload page which lets the user pick the parent.
   const handleFileSelect = (files) => {
     setError('');
     const newFiles = Array.from(files);
@@ -125,11 +171,11 @@ const Documents = () => {
           continue;
         }
         try {
-          await documentService.uploadFile(file, currentFolder);
+          await documentService.uploadFile(file, null);
           successCount++;
         } catch (err) {
           failureCount++;
-          setError(err.response?.data?.message || `Failed to upload ${file.name}`);
+          setError(cleanMessage(err.response?.data?.message) || `Failed to upload ${file.name}`);
         }
       }
       if (successCount > 0) {
@@ -183,12 +229,14 @@ const Documents = () => {
         <div>
           <h1 style={s.title}>Documents</h1>
           <p style={s.subtitle}>
-            {isViewer ? 'View your shared documents' : 'Manage and share your files'}
+            {isSharedTab
+              ? 'Files other users have shared with you'
+              : 'Manage and share your files'}
           </p>
         </div>
-        {canWrite && (
+        {!isSharedTab && (
           <div style={s.actions}>
-            <button onClick={() => setShowFolderModal(true)} style={s.btnOutline}>
+            <button onClick={() => openCreateFolder(null, '')} style={s.btnOutline}>
               <FolderPlus size={16} /> New Folder
             </button>
             <label style={{ ...s.btnPrimary, cursor: 'pointer', display: 'inline-flex' }}>
@@ -205,20 +253,24 @@ const Documents = () => {
         )}
       </div>
 
-      {/* Breadcrumbs */}
-      <div style={s.breadcrumbs}>
-        <button onClick={() => handleBreadcrumbClick(-1)} style={s.breadcrumbBtn}>
-          <Home size={14} />
-          <span>Root</span>
+      {/* Tabs */}
+      <div style={s.tabBar} role="tablist">
+        <button
+          role="tab"
+          aria-selected={!isSharedTab}
+          onClick={() => handleTabChange('my')}
+          style={!isSharedTab ? s.tabActive : s.tab}
+        >
+          My Files
         </button>
-        {breadcrumbs.map((crumb, index) => (
-          <React.Fragment key={crumb.id}>
-            <ChevronRight size={14} color="var(--color-gray-400)" />
-            <button onClick={() => handleBreadcrumbClick(index)} style={s.breadcrumbBtn}>
-              {crumb.name}
-            </button>
-          </React.Fragment>
-        ))}
+        <button
+          role="tab"
+          aria-selected={isSharedTab}
+          onClick={() => handleTabChange('shared')}
+          style={isSharedTab ? s.tabActive : s.tab}
+        >
+          Shared With Me
+        </button>
       </div>
 
       {/* Alerts */}
@@ -242,8 +294,10 @@ const Documents = () => {
         <div style={s.overlay}>
           <div style={s.modal}>
             <div style={s.modalHeader}>
-              <h2 style={s.modalTitle}>Create New Folder</h2>
-              <button onClick={() => { setShowFolderModal(false); setNewFolderName(''); }} style={s.modalClose}>
+              <h2 style={s.modalTitle}>
+                {createInFolderId ? `New folder inside "${createInFolderName}"` : 'New folder'}
+              </h2>
+              <button onClick={closeCreateFolder} style={s.modalClose}>
                 <X size={18} />
               </button>
             </div>
@@ -258,11 +312,7 @@ const Documents = () => {
                 disabled={creatingFolder}
               />
               <div style={s.modalActions}>
-                <button
-                  type="button"
-                  onClick={() => { setShowFolderModal(false); setNewFolderName(''); }}
-                  style={s.btnOutline}
-                >
+                <button type="button" onClick={closeCreateFolder} style={s.btnOutline}>
                   Cancel
                 </button>
                 <button type="submit" disabled={creatingFolder} style={s.btnPrimary}>
@@ -280,87 +330,164 @@ const Documents = () => {
           <Loader2 size={32} color="var(--color-primary)" style={{ animation: 'spin 1s linear infinite' }} />
           <p style={s.emptyText}>Loading documents...</p>
         </div>
-      ) : documents.length === 0 ? (
+      ) : rootDocs.length === 0 ? (
         <div style={s.empty}>
           <FolderOpen size={48} color="var(--color-gray-300)" />
-          <h3 style={s.emptyTitle}>No documents yet</h3>
+          <h3 style={s.emptyTitle}>
+            {isSharedTab ? 'Nothing shared with you yet' : 'No documents yet'}
+          </h3>
           <p style={s.emptyText}>
-            {isViewer ? 'No documents shared with you yet.' : 'Create a folder or upload a file to get started.'}
+            {isSharedTab
+              ? 'Files and folders other users share with you will appear here.'
+              : 'Create a folder or upload a file to get started.'}
           </p>
         </div>
       ) : (
         <div style={s.list}>
-          {documents.map((doc) => {
-            const isFolder = doc.type === 'folder';
-            const iconColors = isFolder
-              ? { color: 'var(--color-primary)', bg: 'var(--color-primary-light)' }
-              : getFileIconColor(doc.mimeType);
-
-            return (
-              <div
-                key={doc._id}
-                style={s.row}
-                onClick={isFolder ? () => handleFolderClick(doc._id, doc.name) : undefined}
-              >
-                <div style={s.rowLeft}>
-                  <div style={{ ...s.iconWrap, backgroundColor: iconColors.bg, color: iconColors.color }}>
-                    {isFolder ? <Folder size={20} /> : getFileIcon(doc.mimeType)}
-                  </div>
-                  <div style={s.rowInfo}>
-                    <p style={{
-                      ...s.rowName,
-                      cursor: isFolder ? 'pointer' : 'default',
-                    }}>
-                      {doc.name}
-                    </p>
-                    <div style={s.rowMeta}>
-                      {doc.type === 'file' && (
-                        <span>{formatFileSize(doc.fileSize)}</span>
-                      )}
-                      <span>{formatDate(doc.createdAt)}</span>
-                      {doc.sharedWithEmails && doc.sharedWithEmails.length > 0 && (
-                        <span style={s.sharedBadge}>
-                          Shared with {doc.sharedWithEmails.length}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                <div style={s.rowActions}>
-                  {isFolder ? (
-                    <button
-                      onClick={(e) => { e.stopPropagation(); handleFolderClick(doc._id, doc.name); }}
-                      style={s.actionBtn}
-                      title="Open folder"
-                    >
-                      <ChevronRight size={18} />
-                    </button>
-                  ) : (
-                    <button
-                      onClick={(e) => { e.stopPropagation(); handleViewDocument(doc._id, doc.name); }}
-                      style={s.actionBtn}
-                      title="Download"
-                    >
-                      <Download size={16} />
-                    </button>
-                  )}
-                  {canWrite && (
-                    <button
-                      onClick={(e) => { e.stopPropagation(); handleDeleteDocument(doc._id, doc.name); }}
-                      style={s.deleteBtn}
-                      title="Delete"
-                    >
-                      <Trash2 size={16} />
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+          {rootDocs.map((doc) => (
+            <DocRow
+              key={doc._id}
+              doc={doc}
+              depth={0}
+              expanded={expanded}
+              onToggle={handleToggle}
+              childrenByParent={childrenByParent}
+              onDownload={handleViewDocument}
+              onDelete={!isSharedTab ? handleDeleteDocument : null}
+              onCreateSubfolder={!isSharedTab ? openCreateFolder : null}
+              showSharedBy={isSharedTab}
+              getFileIcon={getFileIcon}
+              getFileIconColor={getFileIconColor}
+              formatFileSize={formatFileSize}
+              formatDate={formatDate}
+            />
+          ))}
         </div>
       )}
     </div>
+  );
+};
+
+// Recursive tree row. Indentation is computed from `depth`. Each folder has
+// a chevron toggle (and an inline "+" to create a subfolder when allowed),
+// each file has a download button. Children render only when expanded.
+const DocRow = ({
+  doc, depth, expanded, onToggle, childrenByParent,
+  onDownload, onDelete, onCreateSubfolder, showSharedBy,
+  getFileIcon, getFileIconColor, formatFileSize, formatDate,
+}) => {
+  const isFolder = doc.type === 'folder';
+  const isExp = !!expanded[doc._id];
+  const iconColors = isFolder
+    ? { color: 'var(--color-primary)', bg: 'var(--color-primary-light)' }
+    : getFileIconColor(doc.mimeType);
+  const children = isFolder ? (childrenByParent.get(String(doc._id)) || []) : [];
+
+  return (
+    <>
+      <div
+        style={{ ...s.row, paddingLeft: `calc(var(--space-5) + ${depth} * var(--space-6))` }}
+        onClick={isFolder ? () => onToggle(doc._id) : undefined}
+      >
+        <div style={s.rowLeft}>
+          {isFolder ? (
+            <button
+              onClick={(e) => { e.stopPropagation(); onToggle(doc._id); }}
+              style={s.expandBtn}
+              title={isExp ? 'Collapse' : 'Expand'}
+              aria-expanded={isExp}
+            >
+              {isExp ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+            </button>
+          ) : (
+            <span style={s.expandSpacer} />
+          )}
+          <div style={{ ...s.iconWrap, backgroundColor: iconColors.bg, color: iconColors.color }}>
+            {isFolder ? <Folder size={20} /> : getFileIcon(doc.mimeType)}
+          </div>
+          <div style={s.rowInfo}>
+            <p style={{ ...s.rowName, cursor: isFolder ? 'pointer' : 'default' }}>
+              {doc.name}
+            </p>
+            <div style={s.rowMeta}>
+              {!isFolder && <span>{formatFileSize(doc.fileSize)}</span>}
+              {isFolder && <span>{children.length} item{children.length === 1 ? '' : 's'}</span>}
+              <span>{formatDate(doc.createdAt)}</span>
+              {doc.sharedWithEmails && doc.sharedWithEmails.length > 0 && (
+                <span style={s.sharedBadge}>Shared with {doc.sharedWithEmails.length}</span>
+              )}
+              {showSharedBy && doc.uploadedBy && (
+                <span style={s.sharedByBadge} title={doc.uploadedBy.email || ''}>
+                  Shared by {doc.uploadedBy.name || doc.uploadedBy.email}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div style={s.rowActions}>
+          {isFolder && onCreateSubfolder && (
+            <button
+              onClick={(e) => { e.stopPropagation(); onCreateSubfolder(doc._id, doc.name); }}
+              style={s.actionBtn}
+              title="New subfolder"
+            >
+              <FolderPlus size={16} />
+            </button>
+          )}
+          {!isFolder && (
+            <button
+              onClick={(e) => { e.stopPropagation(); onDownload(doc._id, doc.name); }}
+              style={s.actionBtn}
+              title="Download"
+            >
+              <Download size={16} />
+            </button>
+          )}
+          {onDelete && (
+            <button
+              onClick={(e) => { e.stopPropagation(); onDelete(doc._id, doc.name); }}
+              style={s.deleteBtn}
+              title="Delete"
+            >
+              <Trash2 size={16} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {isFolder && isExp && (
+        children.length === 0 ? (
+          <div
+            style={{
+              ...s.emptyChild,
+              paddingLeft: `calc(var(--space-5) + ${depth + 1} * var(--space-6))`,
+            }}
+          >
+            (empty folder)
+          </div>
+        ) : (
+          children.map((child) => (
+            <DocRow
+              key={child._id}
+              doc={child}
+              depth={depth + 1}
+              expanded={expanded}
+              onToggle={onToggle}
+              childrenByParent={childrenByParent}
+              onDownload={onDownload}
+              onDelete={onDelete}
+              onCreateSubfolder={onCreateSubfolder}
+              showSharedBy={showSharedBy}
+              getFileIcon={getFileIcon}
+              getFileIconColor={getFileIconColor}
+              formatFileSize={formatFileSize}
+              formatDate={formatDate}
+            />
+          ))
+        )
+      )}
+    </>
   );
 };
 
@@ -434,6 +561,36 @@ const s = {
     borderRadius: 'var(--radius-md)',
     border: '1px solid var(--border-color)',
     flexWrap: 'wrap',
+  },
+  tabBar: {
+    display: 'flex',
+    gap: 'var(--space-1)',
+    marginBottom: 'var(--space-5)',
+    borderBottom: '1px solid var(--border-color)',
+  },
+  tab: {
+    background: 'none',
+    border: 'none',
+    padding: '0.7rem 1rem',
+    fontSize: '0.9375rem',
+    fontWeight: 500,
+    color: 'var(--color-gray-500)',
+    cursor: 'pointer',
+    borderBottom: '2px solid transparent',
+    marginBottom: '-1px',
+    transition: 'var(--transition-fast)',
+  },
+  tabActive: {
+    background: 'none',
+    border: 'none',
+    padding: '0.7rem 1rem',
+    fontSize: '0.9375rem',
+    fontWeight: 600,
+    color: 'var(--color-primary)',
+    cursor: 'pointer',
+    borderBottom: '2px solid var(--color-primary)',
+    marginBottom: '-1px',
+    transition: 'var(--transition-fast)',
   },
   breadcrumbBtn: {
     background: 'none',
@@ -572,9 +729,35 @@ const s = {
   rowLeft: {
     display: 'flex',
     alignItems: 'center',
-    gap: 'var(--space-4)',
+    gap: 'var(--space-3)',
     flex: 1,
     minWidth: 0,
+  },
+  expandBtn: {
+    width: 22,
+    height: 22,
+    padding: 0,
+    background: 'none',
+    border: 'none',
+    color: 'var(--color-gray-500)',
+    cursor: 'pointer',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 'var(--radius-sm)',
+    flexShrink: 0,
+  },
+  expandSpacer: {
+    width: 22,
+    height: 22,
+    flexShrink: 0,
+  },
+  emptyChild: {
+    padding: 'var(--space-3) var(--space-5)',
+    fontSize: '0.8125rem',
+    color: 'var(--color-gray-400)',
+    fontStyle: 'italic',
+    borderBottom: '1px solid var(--color-gray-100)',
   },
   iconWrap: {
     width: 40,
@@ -611,6 +794,15 @@ const s = {
     backgroundColor: 'var(--color-primary-light)',
     padding: '0.1rem 0.5rem',
     borderRadius: 'var(--radius-full)',
+  },
+  sharedByBadge: {
+    color: 'var(--color-gray-700)',
+    fontWeight: 500,
+    fontSize: '0.75rem',
+    backgroundColor: 'var(--color-gray-100)',
+    padding: '0.1rem 0.5rem',
+    borderRadius: 'var(--radius-full)',
+    cursor: 'help',
   },
   rowActions: {
     display: 'flex',

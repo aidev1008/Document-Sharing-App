@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { authService } from '../services/api';
+import { cleanMessage } from '../utils/cleanMessage';
 import { User, Mail, Lock, Eye, EyeOff, Building2, ArrowRight, Loader2, Shield } from 'lucide-react';
 
 const Register = () => {
@@ -78,7 +79,7 @@ const Register = () => {
       localStorage.setItem('user', JSON.stringify(user));
       navigate(redirectTo || '/documents');
     } catch (err) {
-      setApiError(err.response?.data?.message || 'Registration failed. Please try again.');
+      setApiError(cleanMessage(err.response?.data?.message) || 'Registration failed. Please try again.');
     } finally {
       setLoading(false);
     }

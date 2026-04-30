@@ -279,15 +279,12 @@ const Navbar = () => {
           {user ? (
             <>
               {navLink('/documents', 'Documents', FileText)}
-              {['owner', 'admin', 'editor'].includes(user.role) && (
-                <>
-                  {navLink('/upload', 'Upload', Upload)}
-                  {navLink('/shares', 'Shares', Share2)}
-                </>
-              )}
-              {['owner', 'admin'].includes(user.role) &&
+              {/* Phase 5: every authenticated user can upload & share own files. */}
+              {navLink('/upload', 'Upload', Upload)}
+              {navLink('/shares', 'Shares', Share2)}
+              {user.role === 'admin' &&
                 navLink('/team', 'Team', Users)}
-              {['owner', 'admin'].includes(user.role) &&
+              {user.role === 'admin' &&
                 navLink('/settings/recipients', 'Settings', Settings)}
 
               <div style={s.divider} />
@@ -309,8 +306,9 @@ const Navbar = () => {
             </>
           ) : (
             <>
+              {/* Public admin signup is intentionally hidden — accounts are
+                  created by an admin via the Team page. */}
               <Link to="/login" style={s.linkLight}>Sign in</Link>
-              <Link to="/register" style={s.ctaBtn}>Get Started</Link>
             </>
           )}
         </div>
@@ -359,15 +357,12 @@ const Navbar = () => {
                 )}
               </button>
               {navLink('/documents', 'Documents', FileText)}
-              {['owner', 'admin', 'editor'].includes(user.role) && (
-                <>
-                  {navLink('/upload', 'Upload', Upload)}
-                  {navLink('/shares', 'Shares', Share2)}
-                </>
-              )}
-              {['owner', 'admin'].includes(user.role) &&
+              {/* Phase 5: every authenticated user can upload & share own files. */}
+              {navLink('/upload', 'Upload', Upload)}
+              {navLink('/shares', 'Shares', Share2)}
+              {user.role === 'admin' &&
                 navLink('/team', 'Team', Users)}
-              {['owner', 'admin'].includes(user.role) &&
+              {user.role === 'admin' &&
                 navLink('/settings/recipients', 'Settings', Settings)}
               <button onClick={handleLogout} style={{ ...s.logoutBtn, marginTop: '1rem', width: '100%', justifyContent: 'center' }}>
                 <LogOut size={16} /> Sign out
@@ -375,8 +370,8 @@ const Navbar = () => {
             </>
           ) : (
             <>
+              {/* "Get Started" / public signup hidden — admin-created only. */}
               <Link to="/login" onClick={() => setMobileOpen(false)} style={s.link}>Sign in</Link>
-              <Link to="/register" onClick={() => setMobileOpen(false)} style={s.ctaBtn}>Get Started</Link>
             </>
           )}
         </div>
